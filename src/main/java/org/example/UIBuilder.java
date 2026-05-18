@@ -26,6 +26,26 @@ public class UIBuilder {
 
     // ==================== КЛИЕНТСКИЕ МЕНЮ ====================
 
+    public static SendMessage buildProductCard(Long chatId, Product p) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("🌸 *").append(p.name).append("*\n");
+        if (p.composition != null && !p.composition.isEmpty()) {
+            sb.append("📝 Состав: ").append(p.composition).append("\n");
+        }
+        sb.append("💰 ").append(String.format("%.0f", p.price)).append(" ₽");
+
+        SendMessage msg = createMsg(chatId, sb.toString());
+
+        InlineKeyboardButton btn = new InlineKeyboardButton("🛒 Добавить");
+        btn.setCallbackData("add_" + p.id);
+
+        InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
+        markup.setKeyboard(List.of(List.of(btn)));
+        msg.setReplyMarkup(markup);
+
+        return msg;
+    }
+
     public static SendMessage buildCartMenu(Long chatId, UserSession session, DatabaseService db) {
         if (session.getCart().isEmpty()) {
             return createMsg(chatId, "🛒 *Ваша корзина пуста*\n\nПерейдите в /catalog");
@@ -41,7 +61,8 @@ public class UIBuilder {
                 total += rowTotal;
                 sb.append("🔸 ").append(p.name).append("\n")
                         .append("   ").append(entry.getValue()).append(" шт. × ")
-                        .append(p.price).append(" ₽ = ").append(rowTotal).append(" ₽\n\n");
+                        .append(String.format("%.0f", p.price)).append(" ₽ = ")
+                        .append(String.format("%.0f", rowTotal)).append(" ₽\n\n");
             }
         }
         sb.append("━━━━━━━━━━━━━━\n");
@@ -88,28 +109,257 @@ public class UIBuilder {
         return msg;
     }
 
+    public static SendMessage buildOrderCreatedMessage(Long chatId, int orderId, Order order) {
+        String text = String.format("""
+                🎉 *Заказ успешно оформлен!*
+                
+                📌 Номер заказа: *%d*
+                📦 Способ: %s
+                📍 Адрес: %s
+                🕐 Время: %s
+                💰 Сумма: *%.2f ₽*
+                📋 Статус: %s
+                
+                Используйте /orders для просмотра заказов.
+                """,
+                orderId,
+                order.getDeliveryType(),
+                order.getScheduledAt(),
+                order.getScheduledAt(),
+                order.getTotalAmount(),
+                order.getStatus());
+
+        return createMsg(chatId, text);
+    }
+
+    // ==================== КЛИЕНТ: ЗАКАЗЫ ====================
+
+    public static SendMessage buildClientOrdersList(Long chatId, List<Order> orders) {
+        if (orders.isEmpty()) {
+            return createMsg(chatId, "📋 *У вас нет заказов.*\n\nПерейдите в /catalog для оформления.");
+        }
+
+        StringBuilder sb = new StringBuilder("📋 *ВАШИ ЗАКАЗЫ:*\n\n");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        for (Order order : orders) {
+            sb.append("📌 Заказ №").append(order.getId())
+                    .append(" | ").append(order.getStatus())
+                    .append(" | ").append(String.format("%.2f", order.getTotalAmount())).append(" ₽\n");
+
+            rows.add(List.of(button("📋 Заказ №" + order.getId(), "view_order_" + order.getId())));
+        }
+
+        SendMessage msg = createMsg(chatId, sb.toString());
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    public static SendMessage buildClientOrderDetail(Long chatId, Order order, List<OrderItemDetail> items,
+                                                      boolean hasPhoto) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("📌 *Заказ №").append(order.getId()).append("*\n\n");
+        sb.append("📋 Статус: *").append(order.getStatus()).append("*\n");
+        sb.append("📦 Способ: ").append(order.getDeliveryType()).append("\n");
+        sb.append("🕐 Время: ").append(order.getScheduledAt()).append("\n\n");
+
+        if (!items.isEmpty()) {
+            sb.append("🛍 *Состав заказа:*\n");
+            for (OrderItemDetail item : items) {
+                sb.append("  🔸 ").append(item.productName)
+                        .append(" × ").append(item.quantity)
+                        .append(" = ").append(String.format("%.0f", item.price * item.quantity)).append(" ₽\n");
+            }
+            sb.append("\n");
+        }
+
+        sb.append("💰 *Итого: ").append(String.format("%.2f", order.getTotalAmount())).append(" ₽*");
+
+        if (hasPhoto) {
+            sb.append("\n\n📸 К заказу прикреплено фото букета от флориста.");
+        }
+
+        SendMessage msg = createMsg(chatId, sb.toString());
+
+        String status = order.getStatus();
+        if (OrderStatus.AWAITING_CLIENT.getDisplayName().equals(status)) {
+            List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+            if (hasPhoto) {
+                rows.add(List.of(button("📸 Посмотреть фото", "photo_order_" + order.getId())));
+            }
+            rows.add(List.of(
+                    button("✅ Подтвердить", "client_confirm_" + order.getId()),
+                    button("❌ Отменить", "client_cancel_" + order.getId())
+            ));
+            msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        }
+
+        return msg;
+    }
+
+    // ==================== ФЛОРИСТ ====================
+
+    public static SendMessage buildFloristMenu(Long chatId) {
+        SendMessage msg = createMsg(chatId, "💐 *Панель флориста*");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        rows.add(List.of(button("📋 Новые заказы", "florist_new_orders")));
+        rows.add(List.of(button("🔨 Мои заказы в работе", "florist_my_orders")));
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    public static SendMessage buildFloristNewOrders(Long chatId, List<Order> orders) {
+        if (orders.isEmpty()) {
+            return createMsg(chatId, "📋 *Новых заказов нет.*");
+        }
+
+        StringBuilder sb = new StringBuilder("📋 *НОВЫЕ ЗАКАЗЫ:*\n\n");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        for (Order order : orders) {
+            sb.append("📌 Заказ №").append(order.getId())
+                    .append(" | ").append(String.format("%.2f", order.getTotalAmount())).append(" ₽")
+                    .append(" | ").append(order.getDeliveryType()).append("\n");
+
+            rows.add(List.of(button("📦 Заказ №" + order.getId(), "florist_view_" + order.getId())));
+        }
+
+        SendMessage msg = createMsg(chatId, sb.toString());
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    public static SendMessage buildFloristOrderDetail(Long chatId, Order order, List<OrderItemDetail> items) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("📦 *Заказ №").append(order.getId()).append("*\n\n");
+        sb.append("📋 Статус: *").append(order.getStatus()).append("*\n");
+        sb.append("📦 Способ: ").append(order.getDeliveryType()).append("\n");
+        sb.append("🕐 Время: ").append(order.getScheduledAt()).append("\n\n");
+
+        sb.append("🛍 *Состав заказа:*\n");
+        for (OrderItemDetail item : items) {
+            sb.append("  🔸 ").append(item.productName)
+                    .append(" × ").append(item.quantity).append("\n");
+        }
+        sb.append("\n💰 *Итого: ").append(String.format("%.2f", order.getTotalAmount())).append(" ₽*");
+
+        SendMessage msg = createMsg(chatId, sb.toString());
+
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        String status = order.getStatus();
+
+        if (OrderStatus.CREATED.getDisplayName().equals(status)) {
+            rows.add(List.of(button("✅ Принять в работу", "florist_accept_" + order.getId())));
+            rows.add(List.of(button("❌ Невозможно выполнить", "florist_reject_" + order.getId())));
+        } else if (OrderStatus.IN_PROGRESS.getDisplayName().equals(status)) {
+            rows.add(List.of(button("✅ Собран — прикрепить фото", "florist_assembled_" + order.getId())));
+        }
+
+        if (!rows.isEmpty()) {
+            msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        }
+        return msg;
+    }
+
+    public static SendMessage buildFloristShortageMessage(Long chatId, int orderId,
+                                                          List<ComponentShortage> shortages) {
+        StringBuilder sb = new StringBuilder("⚠️ *Недостаточно материалов для заказа №")
+                .append(orderId).append(":*\n\n");
+        for (ComponentShortage s : shortages) {
+            sb.append("🔸 ").append(s.itemName);
+            if (s.varietyColor != null) sb.append(" (").append(s.varietyColor).append(")");
+            sb.append("\n   Нужно: ").append(String.format("%.0f", s.required))
+                    .append(" | Есть: ").append(String.format("%.0f", s.available)).append("\n\n");
+        }
+
+        SendMessage msg = createMsg(chatId, sb.toString());
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        rows.add(List.of(button("❌ Невозможно выполнить", "florist_reject_" + orderId)));
+        rows.add(List.of(button("⬅️ Назад", "florist_new_orders")));
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    public static SendMessage buildFloristMyOrders(Long chatId, List<Order> orders) {
+        if (orders.isEmpty()) {
+            return createMsg(chatId, "📋 *У вас нет заказов в работе.*");
+        }
+
+        StringBuilder sb = new StringBuilder("🔨 *МОИ ЗАКАЗЫ В РАБОТЕ:*\n\n");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        for (Order order : orders) {
+            sb.append("📌 Заказ №").append(order.getId())
+                    .append(" | ").append(order.getStatus()).append("\n");
+
+            rows.add(List.of(button("📦 Заказ №" + order.getId(), "florist_view_" + order.getId())));
+        }
+
+        SendMessage msg = createMsg(chatId, sb.toString());
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
     // ==================== АДМИНКА ====================
 
     public static SendMessage buildAdminMenu(Long chatId) {
         SendMessage msg = createMsg(chatId, "⚙️ *Панель администратора*");
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
-        rows.add(List.of(button("📦 Склад", "admin_warehouse")));
-        rows.add(List.of(button("📊 Статистика", "admin_stats"))); // пока заглушка
+        rows.add(List.of(button("📦 Текущие остатки", "admin_inventory")));
+        rows.add(List.of(button("⚠️ Дефицит на складе", "admin_warehouse")));
+        rows.add(List.of(button("📝 Ожидающие закупки", "admin_pending_supplies")));
         msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         return msg;
+    }
+
+    public static SendMessage buildAllInventory(Long chatId, List<InventoryItem> items) {
+        StringBuilder sb = new StringBuilder("📦 *ТЕКУЩИЕ ОСТАТКИ НА СКЛАДЕ:*\n\n");
+        for (InventoryItem item : items) {
+            String statusIcon = item.available < item.minLevel ? "🔴" : "🟢";
+            sb.append(statusIcon).append(" ").append(item.name);
+            if (item.varietyColor != null) sb.append(" (").append(item.varietyColor).append(")");
+            sb.append("\n   ").append(String.format("%.0f", item.available));
+            if (item.unit != null) sb.append(" ").append(item.unit);
+            sb.append(" (мин: ").append(String.format("%.0f", item.minLevel)).append(")\n");
+        }
+
+        return createMsg(chatId, sb.toString());
     }
 
     public static SendMessage buildWarehouseDeficiencyMenu(Long chatId, List<InventoryItem> items) {
         StringBuilder sb = new StringBuilder("⚠️ *Недостаток на складе:*\n\n");
         for (InventoryItem item : items) {
-            sb.append("🔸 ").append(item.name)
-                    .append("\n   Остаток: ").append(item.available)
-                    .append(" / Мин: ").append(item.minLevel).append("\n\n");
+            sb.append("🔸 ").append(item.name);
+            if (item.varietyColor != null) sb.append(" (").append(item.varietyColor).append(")");
+            sb.append("\n   Остаток: ").append(String.format("%.0f", item.available))
+                    .append(" / Мин: ").append(String.format("%.0f", item.minLevel)).append("\n\n");
         }
 
         SendMessage msg = createMsg(chatId, sb.toString());
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         rows.add(List.of(button("📝 Сформировать закупку", "admin_create_supply")));
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    public static SendMessage buildPendingSupplyOrders(Long chatId, List<SupplyOrder> orders) {
+        if (orders.isEmpty()) {
+            return createMsg(chatId, "📝 *Нет ожидающих закупок.*");
+        }
+
+        StringBuilder sb = new StringBuilder("📝 *ОЖИДАЮЩИЕ ЗАКУПКИ:*\n\n");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        for (SupplyOrder order : orders) {
+            sb.append("📌 Закупка №").append(order.id)
+                    .append(" | ").append(order.status)
+                    .append(" | ").append(order.createdAt).append("\n");
+
+            rows.add(List.of(button("✅ Подтвердить поступление №" + order.id,
+                    "admin_confirm_supply_" + order.id)));
+        }
+
+        SendMessage msg = createMsg(chatId, sb.toString());
         msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         return msg;
     }
