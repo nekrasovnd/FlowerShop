@@ -108,7 +108,7 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
 
             if (largest != null) {
                 floristHandler.handlePhotoReceived(chatId, session,
-                        largest.getFileId(), largest.getFilePath());
+                        largest.getFileId());
             } else {
                 sendText(chatId, "❌ Не удалось получить фото. Попробуйте ещё раз.");
             }
@@ -217,45 +217,48 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
         }
 
         // ==================== FLORIST ====================
-        else if (data.equals("florist_new_orders")) {
-            floristHandler.handleNewOrders(chatId);
-        }
-        else if (data.equals("florist_my_orders")) {
-            floristHandler.handleMyOrders(chatId, session);
-        }
-        else if (data.startsWith("florist_view_")) {
-            int orderId = Integer.parseInt(data.substring(13));
-            floristHandler.handleViewOrder(chatId, orderId);
-        }
-        else if (data.startsWith("florist_accept_")) {
-            int orderId = Integer.parseInt(data.substring(15));
-            floristHandler.handleAcceptOrder(chatId, session, orderId);
-        }
-        else if (data.startsWith("florist_reject_")) {
-            int orderId = Integer.parseInt(data.substring(15));
-            floristHandler.handleRejectOrder(chatId, orderId);
-        }
-        else if (data.startsWith("florist_assembled_")) {
-            int orderId = Integer.parseInt(data.substring(18));
-            floristHandler.handleAssembled(chatId, session, orderId);
+        else if (data.startsWith("florist_")) {
+            if (!db.isFlorist(chatId)) {
+                sendText(chatId, "⛔ У вас нет прав флориста.");
+                return;
+            }
+            if (data.equals("florist_new_orders")) {
+                floristHandler.handleNewOrders(chatId);
+            } else if (data.equals("florist_my_orders")) {
+                floristHandler.handleMyOrders(chatId, session);
+            } else if (data.startsWith("florist_view_")) {
+                int orderId = Integer.parseInt(data.substring(13));
+                floristHandler.handleViewOrder(chatId, orderId);
+            } else if (data.startsWith("florist_accept_")) {
+                int orderId = Integer.parseInt(data.substring(15));
+                floristHandler.handleAcceptOrder(chatId, session, orderId);
+            } else if (data.startsWith("florist_reject_")) {
+                int orderId = Integer.parseInt(data.substring(15));
+                floristHandler.handleRejectOrder(chatId, orderId);
+            } else if (data.startsWith("florist_assembled_")) {
+                int orderId = Integer.parseInt(data.substring(18));
+                floristHandler.handleAssembled(chatId, session, orderId);
+            }
         }
 
         // ==================== ADMIN ====================
-        else if (data.equals("admin_inventory")) {
-            adminHandler.handleAllInventory(chatId);
-        }
-        else if (data.equals("admin_warehouse")) {
-            adminHandler.handleWarehouseDeficiency(chatId);
-        }
-        else if (data.equals("admin_create_supply")) {
-            adminHandler.handleCreateSupply(chatId);
-        }
-        else if (data.equals("admin_pending_supplies")) {
-            adminHandler.handlePendingSupplies(chatId);
-        }
-        else if (data.startsWith("admin_confirm_supply_")) {
-            int supplyOrderId = Integer.parseInt(data.substring(21));
-            adminHandler.handleConfirmSupply(chatId, supplyOrderId);
+        else if (data.startsWith("admin_")) {
+            if (!db.isAdmin(chatId)) {
+                sendText(chatId, "⛔ У вас нет прав администратора.");
+                return;
+            }
+            if (data.equals("admin_inventory")) {
+                adminHandler.handleAllInventory(chatId);
+            } else if (data.equals("admin_warehouse")) {
+                adminHandler.handleWarehouseDeficiency(chatId);
+            } else if (data.equals("admin_create_supply")) {
+                adminHandler.handleCreateSupply(chatId);
+            } else if (data.equals("admin_pending_supplies")) {
+                adminHandler.handlePendingSupplies(chatId);
+            } else if (data.startsWith("admin_confirm_supply_")) {
+                int supplyOrderId = Integer.parseInt(data.substring(21));
+                adminHandler.handleConfirmSupply(chatId, supplyOrderId);
+            }
         }
     }
 }

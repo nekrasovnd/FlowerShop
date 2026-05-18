@@ -83,7 +83,7 @@ public class FloristHandler {
         sender.sendText(chatId, "📸 Букет собран! Отправьте фото букета:");
     }
 
-    public void handlePhotoReceived(Long chatId, UserSession session, String fileId, String filePath) {
+    public void handlePhotoReceived(Long chatId, UserSession session, String fileId) {
         Integer orderId = session.getCurrentOrderId();
         if (orderId == null) {
             sender.sendText(chatId, "❌ Нет активного заказа для прикрепления фото.");
@@ -91,9 +91,8 @@ public class FloristHandler {
         }
 
         int uploadedBy = (session.getUser() != null) ? session.getUser().getId() : 0;
-        String photoStorePath = "photos/order_" + orderId + "_" + fileId + ".jpg";
 
-        db.saveOrderPhoto(orderId, uploadedBy, photoStorePath);
+        db.saveOrderPhoto(orderId, uploadedBy, fileId);
         db.updateOrderStatus(orderId, OrderStatus.AWAITING_CLIENT.getDisplayName());
 
         session.setState(UserState.DEFAULT);

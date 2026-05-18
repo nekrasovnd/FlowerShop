@@ -124,7 +124,7 @@ public class UIBuilder {
                 """,
                 orderId,
                 order.getDeliveryType(),
-                order.getScheduledAt(),
+                order.getAddress() != null ? order.getAddress() : "",
                 order.getScheduledAt(),
                 order.getTotalAmount(),
                 order.getStatus());

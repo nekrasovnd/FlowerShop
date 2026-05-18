@@ -115,8 +115,8 @@ public class DatabaseService {
     public int createOrder(UserSession session, int userId, double totalAmount) {
         String insertOrder = """
             INSERT INTO orders
-            (user_id, status, delivery_type, scheduled_at, total_amount, created_at)
-            VALUES (?, ?, ?, ?, ?, datetime('now'))
+            (user_id, status, delivery_type, address, scheduled_at, total_amount, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
             """;
 
         try (Connection conn = getConnection()) {
@@ -125,8 +125,9 @@ public class DatabaseService {
                 pstmtOrder.setInt(1, userId);
                 pstmtOrder.setString(2, OrderStatus.CREATED.getDisplayName());
                 pstmtOrder.setString(3, session.getDeliveryType() != null ? session.getDeliveryType() : "Самовывоз");
-                pstmtOrder.setString(4, session.getScheduledTime() != null ? session.getScheduledTime() : "Не указано");
-                pstmtOrder.setDouble(5, totalAmount);
+                pstmtOrder.setString(4, session.getAddress() != null ? session.getAddress() : "");
+                pstmtOrder.setString(5, session.getScheduledTime() != null ? session.getScheduledTime() : "Не указано");
+                pstmtOrder.setDouble(6, totalAmount);
                 pstmtOrder.executeUpdate();
 
                 ResultSet keys = pstmtOrder.getGeneratedKeys();
@@ -166,7 +167,7 @@ public class DatabaseService {
     public Order getOrderById(int orderId) {
         String sql = """
             SELECT id, user_id, florist_id, status, delivery_type,
-                   scheduled_at, total_amount, created_at
+                   address, scheduled_at, total_amount, created_at
             FROM orders WHERE id = ?
             """;
         try (Connection conn = getConnection();
@@ -178,6 +179,7 @@ public class DatabaseService {
                 return new Order(
                         rs.getInt("id"), rs.getInt("user_id"), floristId,
                         rs.getString("status"), rs.getString("delivery_type"),
+                        rs.getString("address"),
                         rs.getString("scheduled_at"), rs.getDouble("total_amount"),
                         rs.getString("created_at")
                 );
@@ -190,7 +192,7 @@ public class DatabaseService {
         List<Order> orders = new ArrayList<>();
         String sql = """
             SELECT id, user_id, florist_id, status, delivery_type,
-                   scheduled_at, total_amount, created_at
+                   address, scheduled_at, total_amount, created_at
             FROM orders WHERE user_id = ?
             ORDER BY id DESC
             """;
@@ -203,6 +205,7 @@ public class DatabaseService {
                 orders.add(new Order(
                         rs.getInt("id"), rs.getInt("user_id"), floristId,
                         rs.getString("status"), rs.getString("delivery_type"),
+                        rs.getString("address"),
                         rs.getString("scheduled_at"), rs.getDouble("total_amount"),
                         rs.getString("created_at")
                 ));
@@ -215,7 +218,7 @@ public class DatabaseService {
         List<Order> orders = new ArrayList<>();
         String sql = """
             SELECT id, user_id, florist_id, status, delivery_type,
-                   scheduled_at, total_amount, created_at
+                   address, scheduled_at, total_amount, created_at
             FROM orders WHERE status = ?
             ORDER BY id ASC
             """;
@@ -228,6 +231,7 @@ public class DatabaseService {
                 orders.add(new Order(
                         rs.getInt("id"), rs.getInt("user_id"), floristId,
                         rs.getString("status"), rs.getString("delivery_type"),
+                        rs.getString("address"),
                         rs.getString("scheduled_at"), rs.getDouble("total_amount"),
                         rs.getString("created_at")
                 ));
@@ -240,7 +244,7 @@ public class DatabaseService {
         List<Order> orders = new ArrayList<>();
         String sql = """
             SELECT id, user_id, florist_id, status, delivery_type,
-                   scheduled_at, total_amount, created_at
+                   address, scheduled_at, total_amount, created_at
             FROM orders WHERE florist_id = ? AND status IN (?, ?)
             ORDER BY id ASC
             """;
@@ -255,6 +259,7 @@ public class DatabaseService {
                 orders.add(new Order(
                         rs.getInt("id"), rs.getInt("user_id"), floristId,
                         rs.getString("status"), rs.getString("delivery_type"),
+                        rs.getString("address"),
                         rs.getString("scheduled_at"), rs.getDouble("total_amount"),
                         rs.getString("created_at")
                 ));

@@ -1,10 +1,8 @@
 package org.example;
 
-import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
 
-import java.io.File;
 import java.util.List;
 
 public class ClientHandler {
@@ -134,19 +132,14 @@ public class ClientHandler {
     }
 
     public void handleViewOrderPhoto(Long chatId, int orderId) {
-        String photoPath = db.getOrderPhotoPath(orderId);
-        if (photoPath == null) {
+        String fileId = db.getOrderPhotoPath(orderId);
+        if (fileId == null) {
             sender.sendText(chatId, "📸 Фото пока не загружено.");
-            return;
-        }
-        File photoFile = new File(photoPath);
-        if (!photoFile.exists()) {
-            sender.sendText(chatId, "📸 Файл фото не найден.");
             return;
         }
         SendPhoto sendPhoto = new SendPhoto();
         sendPhoto.setChatId(chatId.toString());
-        sendPhoto.setPhoto(new InputFile(photoFile));
+        sendPhoto.setPhoto(new InputFile(fileId));
         sendPhoto.setCaption("📸 Фото букета для заказа №" + orderId);
         sender.sendPhoto(sendPhoto);
     }
