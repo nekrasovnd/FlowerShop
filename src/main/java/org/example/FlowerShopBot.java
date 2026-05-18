@@ -3,12 +3,18 @@ package org.example;
 import org.telegram.telegrambots.bots.DefaultBotOptions;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
+import org.telegram.telegrambots.meta.api.objects.InputFile;
+import org.telegram.telegrambots.meta.api.objects.Message;
+import org.telegram.telegrambots.meta.api.objects.PhotoSize;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class FlowerShopBot extends TelegramLongPollingBot {
@@ -18,10 +24,12 @@ public class FlowerShopBot extends TelegramLongPollingBot {
 
     public FlowerShopBot() {
         super();
+        db.initSchema();
     }
 
     public FlowerShopBot(DefaultBotOptions options) {
         super(options);
+        db.initSchema();
     }
 
     @Override
@@ -39,11 +47,7 @@ public class FlowerShopBot extends TelegramLongPollingBot {
     }
 
     private void send(SendMessage msg) {
-        try {
-            execute(msg);
-        } catch (TelegramApiException e) {
-            e.printStackTrace();
-        }
+        try { execute(msg); } catch (TelegramApiException e) { e.printStackTrace(); }
     }
 
     private void sendText(Long chatId, String text) {
@@ -53,15 +57,29 @@ public class FlowerShopBot extends TelegramLongPollingBot {
         send(msg);
     }
 
+    private void sendMarkdown(Long chatId, String text) {
+        SendMessage msg = new SendMessage();
+        msg.setChatId(chatId.toString());
+        msg.setText(text);
+        msg.setParseMode("Markdown");
+        send(msg);
+    }
+
     @Override
     public void onUpdateReceived(Update update) {
         try {
-            if (update.hasMessage() && update.getMessage().hasText()) {
-                handleText(update.getMessage().getChatId(), update.getMessage().getText());
+            if (update.hasMessage()) {
+                Message message = update.getMessage();
+                Long chatId = message.getChatId();
+                if (message.hasText()) {
+                    handleText(chatId, message.getText(), message.getFrom());
+                } else if (message.hasPhoto()) {
+                    handlePhoto(chatId, message.getPhoto());
+                }
             } else if (update.hasCallbackQuery()) {
                 handleCallback(
-                        update.getCallbackQuery().getMessage().getChatId(),
-                        update.getCallbackQuery().getData()
+                    update.getCallbackQuery().getMessage().getChatId(),
+                    update.getCallbackQuery().getData()
                 );
             }
         } catch (Exception e) {
@@ -69,91 +87,194 @@ public class FlowerShopBot extends TelegramLongPollingBot {
         }
     }
 
-    private void handleText(Long chatId, String text) {
+    private void handleText(Long chatId, String text, org.telegram.telegrambots.meta.api.objects.User tgUser) {
         UserSession session = getSession(chatId);
 
-        if (text.equals("/start")) {
-            User user = db.getOrCreateUser(chatId, null);
-            session.setUser(user);
-            session.setState(UserState.DEFAULT);
-            session.clearCart();
-            sendText(chatId, "🌸 Добро пожаловать в цветочный магазин!\n\n/catalog — Каталог\n/cart — Корзина\n/admin — Админ-панель");
-            return;
-        }
-
-        if (text.equals("/cancel")) {
-            session.setState(UserState.DEFAULT);
-            sendText(chatId, "❌ Действие отменено.");
-            return;
-        }
-
-        if (text.equals("/admin")) {
-            if (db.isAdmin(chatId)) {
-                send(UIBuilder.buildAdminMenu(chatId));
-            } else {
-                sendText(chatId, "⛔ У вас нет прав администратора.");
+        switch (text) {
+            case "/start" -> {
+                String fullName = tgUser != null
+                    ? (tgUser.getFirstName() + (tgUser.getLastName() != null ? " " + tgUser.getLastName() : ""))
+                    : null;
+                User user = db.getOrCreateUser(chatId, fullName);
+                session.setUser(user);
+                session.setState(UserState.DEFAULT);
+                session.clearCart();
+                send(UIBuilder.buildWelcome(chatId, db.isAdmin(chatId), db.isFlorist(chatId)));
+                return;
             }
-            return;
-        }
-
-        if (text.equals("/catalog")) {
-            session.setState(UserState.VIEWING_CATALOG);
-            for (Product p : db.getActiveProducts()) {
-                SendMessage m = new SendMessage();
-                m.setChatId(chatId.toString());
-                m.setText("🌸 " + p.name + "\n💰 " + p.price + " ₽");
-
-                InlineKeyboardButton btn = new InlineKeyboardButton("🛒 Добавить");
-                btn.setCallbackData("add_" + p.id);
-
-                InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
-                markup.setKeyboard(List.of(List.of(btn)));
-                m.setReplyMarkup(markup);
-
-                send(m);
+            case "/cancel" -> {
+                session.setState(UserState.DEFAULT);
+                sendText(chatId, "Действие отменено.");
+                return;
             }
-            return;
+            case "/catalog" -> {
+                showCatalog(chatId, session);
+                return;
+            }
+            case "/cart" -> {
+                send(UIBuilder.buildCartMenu(chatId, session, db));
+                return;
+            }
+            case "/orders" -> {
+                ensureUser(chatId, session, tgUser);
+                List<OrderInfo> orders = db.getOrdersByUser(session.getUser().getId());
+                send(UIBuilder.buildOrdersList(chatId, orders));
+                return;
+            }
+            case "/discounts" -> {
+                send(UIBuilder.buildDiscountInfo(chatId, db.getAllDiscountTiers()));
+                return;
+            }
+            case "/admin" -> {
+                if (db.isAdmin(chatId)) {
+                    send(UIBuilder.buildAdminMenu(chatId));
+                } else {
+                    sendText(chatId, "У вас нет прав администратора.");
+                }
+                return;
+            }
+            case "/florist" -> {
+                if (db.isFlorist(chatId) || db.isAdmin(chatId)) {
+                    send(UIBuilder.buildFloristMenu(chatId));
+                } else {
+                    sendText(chatId, "У вас нет прав флориста.");
+                }
+                return;
+            }
         }
 
-        if (text.equals("/cart")) {
-            send(UIBuilder.buildCartMenu(chatId, session, db));
-            return;
-        }
-
-        // Обработка состояний
+        // State-based input handling
         switch (session.getState()) {
-            case AWAITING_ADDRESS:
+            case AWAITING_ADDRESS -> {
                 session.setAddress(text);
                 session.setState(UserState.AWAITING_TIME);
-                sendText(chatId, "📍 Адрес сохранён.\n\nВведите желаемое время доставки:");
-                break;
-
-            case AWAITING_TIME:
+                sendText(chatId, "Адрес сохранён.\n\nВведите желаемую дату и время доставки (например: 20.05 в 15:00):");
+            }
+            case AWAITING_TIME -> {
                 session.setScheduledTime(text);
+                double total = calculateTotal(session);
+                double discountPct = db.getDiscountPercent(total);
+                double finalAmount = total * (1 - discountPct / 100.0);
                 session.setState(UserState.CONFIRMING_ORDER);
-                send(UIBuilder.buildConfirmMenu(chatId, session));
-                break;
+                send(UIBuilder.buildConfirmMenu(chatId, session, total, discountPct, finalAmount));
+            }
+            case ADMIN_ASSIGN_ROLE_WAIT_ID -> {
+                try {
+                    long targetId = Long.parseLong(text.trim());
+                    User target = db.getUserByTelegramId(targetId);
+                    if (target == null) {
+                        sendText(chatId, "Пользователь с Telegram ID " + targetId + " не найден в базе. Он должен хотя бы раз написать боту /start.");
+                        session.setState(UserState.DEFAULT);
+                    } else {
+                        session.setPendingRoleTargetId(targetId);
+                        session.setState(UserState.ADMIN_ASSIGN_ROLE_WAIT_ROLE);
+                        String currentRoles = db.getUserRoles(targetId);
+                        sendMarkdown(chatId, "Пользователь: *" + target.getUsername() + "*\nТекущие роли: " + currentRoles);
+                        send(UIBuilder.buildRoleSelectMenu(chatId, "assign_role"));
+                    }
+                } catch (NumberFormatException e) {
+                    sendText(chatId, "Введите числовой Telegram ID.");
+                }
+            }
+            case ADMIN_REMOVE_ROLE_WAIT_ID -> {
+                try {
+                    long targetId = Long.parseLong(text.trim());
+                    User target = db.getUserByTelegramId(targetId);
+                    if (target == null) {
+                        sendText(chatId, "Пользователь не найден.");
+                        session.setState(UserState.DEFAULT);
+                    } else {
+                        session.setPendingRoleTargetId(targetId);
+                        session.setState(UserState.ADMIN_ASSIGN_ROLE_WAIT_ROLE);
+                        String currentRoles = db.getUserRoles(targetId);
+                        sendMarkdown(chatId, "Пользователь: *" + target.getUsername() + "*\nТекущие роли: " + currentRoles);
+                        send(UIBuilder.buildRoleSelectMenu(chatId, "remove_role"));
+                    }
+                } catch (NumberFormatException e) {
+                    sendText(chatId, "Введите числовой Telegram ID.");
+                }
+            }
+            default -> sendText(chatId, "Неизвестная команда. Используйте /catalog, /cart или /start.");
+        }
+    }
 
-            default:
-                sendText(chatId, "Неизвестная команда.\nИспользуйте /catalog или /cart");
+    private void handlePhoto(Long chatId, List<PhotoSize> photos) {
+        UserSession session = getSession(chatId);
+        if (session.getState() != UserState.FLORIST_UPLOADING_PHOTO) {
+            sendText(chatId, "Фото получено, но сейчас не ожидается.");
+            return;
+        }
+
+        // Pick the largest photo
+        String fileId = photos.stream()
+            .max(Comparator.comparingInt(PhotoSize::getFileSize))
+            .map(PhotoSize::getFileId)
+            .orElse(null);
+
+        if (fileId == null) {
+            sendText(chatId, "Не удалось получить фото. Попробуйте ещё раз.");
+            return;
+        }
+
+        int orderId = session.getPendingOrderId();
+        if (db.saveBouquetPhoto(orderId, fileId)) {
+            sendText(chatId, "Фото сохранено! Статус заказа #" + orderId + " изменён на \"Ожидает подтверждения клиентом\".");
+            session.setState(UserState.DEFAULT);
+
+            // Notify client
+            OrderInfo order = db.getOrderById(orderId);
+            if (order != null) {
+                notifyClientBouquetReady(order, fileId);
+            }
+        } else {
+            sendText(chatId, "Ошибка при сохранении фото.");
+        }
+    }
+
+    private void notifyClientBouquetReady(OrderInfo order, String photoFileId) {
+        long clientChatId = order.clientTelegramId;
+        try {
+            SendPhoto sendPhoto = new SendPhoto();
+            sendPhoto.setChatId(String.valueOf(clientChatId));
+            sendPhoto.setPhoto(new InputFile(photoFileId));
+            sendPhoto.setCaption("Ваш букет по заказу #" + order.id + " готов!\n\nПодтвердите получение или отмените заказ.");
+            sendPhoto.setParseMode("Markdown");
+
+            InlineKeyboardButton confirmBtn = new InlineKeyboardButton("Подтвердить получение");
+            confirmBtn.setCallbackData("client_confirm_" + order.id);
+            InlineKeyboardButton cancelBtn = new InlineKeyboardButton("Отменить заказ");
+            cancelBtn.setCallbackData("client_cancel_" + order.id);
+
+            InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
+            markup.setKeyboard(List.of(List.of(confirmBtn, cancelBtn)));
+            sendPhoto.setReplyMarkup(markup);
+
+            execute(sendPhoto);
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
         }
     }
 
     private void handleCallback(Long chatId, String data) {
         UserSession session = getSession(chatId);
 
+        // --- CATALOG ---
         if (data.startsWith("add_")) {
             int productId = Integer.parseInt(data.substring(4));
-            session.addToCart(productId);
-            sendText(chatId, "✅ Товар добавлен в корзину!");
+            Product p = db.getProductById(productId);
+            if (p != null) {
+                session.addToCart(productId);
+                sendText(chatId, "\"" + p.name + "\" добавлен в корзину!");
+            }
         }
+        // --- CART ---
         else if (data.equals("clear_cart")) {
             session.clearCart();
-            sendText(chatId, "🗑 Корзина очищена.");
+            sendText(chatId, "Корзина очищена.");
         }
         else if (data.equals("checkout")) {
             if (session.getCart().isEmpty()) {
-                sendText(chatId, "🛒 Корзина пуста!");
+                sendText(chatId, "Корзина пуста!");
                 return;
             }
             session.setState(UserState.AWAITING_DELIVERY_TYPE);
@@ -162,48 +283,228 @@ public class FlowerShopBot extends TelegramLongPollingBot {
         else if (data.equals("deliv_courier")) {
             session.setDeliveryType("Доставка");
             session.setState(UserState.AWAITING_ADDRESS);
-            sendText(chatId, "🚚 Введите адрес доставки:");
+            sendText(chatId, "Введите адрес доставки:");
         }
         else if (data.equals("deliv_pickup")) {
             session.setDeliveryType("Самовывоз");
-            session.setAddress("Самовывоз из магазина");
+            session.setAddress("");
             session.setState(UserState.AWAITING_TIME);
-            sendText(chatId, "🏪 Введите удобное время самовывоза:");
+            sendText(chatId, "Введите удобную дату и время самовывоза (например: 20.05 в 15:00):");
         }
         else if (data.equals("confirm_yes")) {
+            if (session.getUser() == null) {
+                sendText(chatId, "Ошибка сессии. Введите /start.");
+                return;
+            }
             double total = calculateTotal(session);
-            int userId = (session.getUser() != null) ? session.getUser().getId() : 1;
-
-            if (db.createOrder(session, userId, total)) {
-                sendText(chatId, "🎉 Заказ успешно оформлен!\nСумма: " + String.format("%.2f", total) + " ₽");
+            int orderId = db.createOrder(session, session.getUser().getId(), total);
+            if (orderId > 0) {
+                double discountPct = db.getDiscountPercent(total);
+                double finalAmount = total * (1 - discountPct / 100.0);
+                StringBuilder sb = new StringBuilder("Заказ #").append(orderId).append(" успешно создан!\n\n");
+                sb.append("Сумма: ").append(String.format("%.0f", total)).append(" р.");
+                if (discountPct > 0) {
+                    sb.append("\nСкидка: ").append(String.format("%.0f", discountPct)).append("%");
+                    sb.append("\nК оплате: ").append(String.format("%.0f", finalAmount)).append(" р.");
+                }
+                sb.append("\n\nОжидайте подтверждения от администратора.");
+                sendMarkdown(chatId, sb.toString());
                 session.setState(UserState.DEFAULT);
                 session.clearCart();
             } else {
-                sendText(chatId, "❌ Ошибка при создании заказа. Попробуйте позже.");
+                sendText(chatId, "Ошибка при создании заказа. Попробуйте позже.");
             }
         }
-        else if (data.equals("admin_warehouse")) {
-            List<InventoryItem> deficient = db.getDeficientInventory();
-            if (deficient.isEmpty()) {
-                sendText(chatId, "✅ На складе всё в порядке.");
+        else if (data.equals("cancel_order")) {
+            session.setState(UserState.DEFAULT);
+            sendText(chatId, "Оформление отменено.");
+        }
+        // --- CLIENT ORDER ACTIONS ---
+        else if (data.startsWith("order_detail_")) {
+            int orderId = Integer.parseInt(data.substring("order_detail_".length()));
+            OrderInfo order = db.getOrderById(orderId);
+            if (order == null) { sendText(chatId, "Заказ не найден."); return; }
+            List<OrderItemInfo> items = db.getOrderItems(orderId);
+            boolean canConfirm = "Ожидает подтверждения клиентом".equals(order.status);
+            send(UIBuilder.buildOrderDetail(chatId, order, items, canConfirm));
+        }
+        else if (data.startsWith("client_confirm_")) {
+            int orderId = Integer.parseInt(data.substring("client_confirm_".length()));
+            db.updateOrderStatus(orderId, "Выдан");
+            sendMarkdown(chatId, "Спасибо! Заказ #" + orderId + " подтверждён. Приятного пользования!");
+        }
+        else if (data.startsWith("client_cancel_")) {
+            int orderId = Integer.parseInt(data.substring("client_cancel_".length()));
+            OrderInfo order = db.getOrderById(orderId);
+            if (order != null && !List.of("Выдан", "Отменён").contains(order.status)) {
+                db.updateOrderStatus(orderId, "Отменён");
+                sendText(chatId, "Заказ #" + orderId + " отменён.");
             } else {
-                send(UIBuilder.buildWarehouseDeficiencyMenu(chatId, deficient));
+                sendText(chatId, "Этот заказ нельзя отменить.");
             }
+        }
+        // --- FLORIST PANEL ---
+        else if (data.equals("florist_new_orders")) {
+            List<OrderInfo> orders = db.getOrdersByStatus("Подтверждён");
+            send(UIBuilder.buildFloristOrdersList(chatId, orders, "Подтверждённые заказы"));
+        }
+        else if (data.equals("florist_my_orders")) {
+            List<OrderInfo> orders = db.getOrdersByStatus("В работе");
+            send(UIBuilder.buildFloristOrdersList(chatId, orders, "Заказы в работе"));
+        }
+        else if (data.startsWith("florist_order_")) {
+            int orderId = Integer.parseInt(data.substring("florist_order_".length()));
+            OrderInfo order = db.getOrderById(orderId);
+            if (order == null) { sendText(chatId, "Заказ не найден."); return; }
+            List<OrderItemInfo> items = db.getOrderItems(orderId);
+            send(UIBuilder.buildFloristOrderDetail(chatId, order, items));
+        }
+        else if (data.startsWith("florist_take_")) {
+            int orderId = Integer.parseInt(data.substring("florist_take_".length()));
+            if (session.getUser() == null) { sendText(chatId, "Введите /start."); return; }
+            if (db.takeOrderAsFlorist(orderId, session.getUser().getId())) {
+                sendMarkdown(chatId, "Заказ #" + orderId + " взят в работу!\n\nКогда букет будет готов — отметьте его как собранный и прикрепите фото.");
+            } else {
+                sendText(chatId, "Не удалось взять заказ. Возможно, он уже взят другим флористом.");
+            }
+        }
+        else if (data.startsWith("florist_done_")) {
+            int orderId = Integer.parseInt(data.substring("florist_done_".length()));
+            // First deduct inventory
+            if (db.deductInventoryForOrder(orderId)) {
+                session.setPendingOrderId(orderId);
+                session.setState(UserState.FLORIST_UPLOADING_PHOTO);
+                sendText(chatId, "Остатки цветов списаны. Теперь отправьте фото готового букета:");
+            } else {
+                sendMarkdown(chatId, "Недостаточно цветов на складе для этого заказа!\n\nСообщите администратору о необходимости пополнить склад.");
+            }
+        }
+        else if (data.startsWith("florist_impossible_")) {
+            int orderId = Integer.parseInt(data.substring("florist_impossible_".length()));
+            db.updateOrderStatus(orderId, "Невозможно выполнить");
+            sendText(chatId, "Статус заказа #" + orderId + " изменён на \"Невозможно выполнить\".");
+            // Notify admin (simplified: just log; in full impl notify all admins)
+        }
+        // --- ADMIN PANEL ---
+        else if (data.equals("admin_warehouse")) {
+            List<InventoryItem> all = db.getAllInventory();
+            List<InventoryItem> deficient = db.getDeficientInventory();
+            send(UIBuilder.buildWarehouseMenu(chatId, all, deficient));
         }
         else if (data.equals("admin_create_supply")) {
             db.replenishInventory();
-            sendText(chatId, "✅ Поставка принята! Остатки на складе обновлены.");
+            sendText(chatId, "Закупка оформлена! Остатки на складе пополнены до нормы.");
+        }
+        else if (data.equals("admin_orders_created")) {
+            List<OrderInfo> orders = db.getOrdersByStatus("Создан");
+            send(UIBuilder.buildAdminOrdersList(chatId, orders));
+        }
+        else if (data.startsWith("admin_confirm_")) {
+            int orderId = Integer.parseInt(data.substring("admin_confirm_".length()));
+            db.updateOrderStatus(orderId, "Подтверждён");
+            sendMarkdown(chatId, "Заказ #" + orderId + " подтверждён и передан флористам.");
+            // Notify client
+            OrderInfo order = db.getOrderById(orderId);
+            if (order != null) {
+                sendMarkdown(order.clientTelegramId, "Ваш заказ #" + orderId + " подтверждён! Флорист уже приступает к сборке.");
+            }
+        }
+        else if (data.startsWith("admin_cancel_")) {
+            int orderId = Integer.parseInt(data.substring("admin_cancel_".length()));
+            db.updateOrderStatus(orderId, "Отменён");
+            sendMarkdown(chatId, "Заказ #" + orderId + " отменён.");
+            OrderInfo order = db.getOrderById(orderId);
+            if (order != null) {
+                sendText(order.clientTelegramId, "Ваш заказ #" + orderId + " отменён администратором. Свяжитесь с магазином для уточнения.");
+            }
+        }
+        else if (data.equals("admin_roles")) {
+            send(UIBuilder.buildRolesMenu(chatId));
+        }
+        else if (data.equals("admin_assign_role")) {
+            session.setState(UserState.ADMIN_ASSIGN_ROLE_WAIT_ID);
+            sendText(chatId, "Введите Telegram ID пользователя, которому хотите назначить роль:");
+        }
+        else if (data.equals("admin_remove_role")) {
+            session.setState(UserState.ADMIN_REMOVE_ROLE_WAIT_ID);
+            sendText(chatId, "Введите Telegram ID пользователя, у которого хотите снять роль:");
+        }
+        else if (data.startsWith("assign_role_")) {
+            String roleCode = data.substring("assign_role_".length());
+            Long targetId = session.getPendingRoleTargetId();
+            if (targetId == null) { sendText(chatId, "Ошибка сессии."); return; }
+            boolean ok = db.assignRoleByTelegramId(targetId, roleCode);
+            String roleName = roleCodeToName(roleCode);
+            if (ok) {
+                sendMarkdown(chatId, "Роль *" + roleName + "* назначена пользователю " + targetId + ".");
+            } else {
+                sendText(chatId, "Не удалось назначить роль (возможно, уже назначена).");
+            }
+            session.setState(UserState.DEFAULT);
+            session.setPendingRoleTargetId(null);
+        }
+        else if (data.startsWith("remove_role_")) {
+            String roleCode = data.substring("remove_role_".length());
+            Long targetId = session.getPendingRoleTargetId();
+            if (targetId == null) { sendText(chatId, "Ошибка сессии."); return; }
+            boolean ok = db.removeRoleByTelegramId(targetId, roleCode);
+            String roleName = roleCodeToName(roleCode);
+            if (ok) {
+                sendMarkdown(chatId, "Роль *" + roleName + "* снята с пользователя " + targetId + ".");
+            } else {
+                sendText(chatId, "Не удалось снять роль (возможно, её нет у пользователя).");
+            }
+            session.setState(UserState.DEFAULT);
+            session.setPendingRoleTargetId(null);
+        }
+    }
+
+    private void showCatalog(Long chatId, UserSession session) {
+        List<Product> products = db.getActiveProducts();
+        if (products.isEmpty()) {
+            sendText(chatId, "Каталог пуст. Попробуйте позже.");
+            return;
+        }
+        sendMarkdown(chatId, "*Каталог букетов:*\n\nНажмите кнопку под букетом, чтобы добавить в корзину.");
+        for (Product p : products) {
+            SendMessage m = new SendMessage();
+            m.setChatId(chatId.toString());
+            m.setText("*" + p.name + "*\n" + p.description + "\n\nЦена: " + String.format("%.0f", p.price) + " р.");
+            m.setParseMode("Markdown");
+
+            InlineKeyboardButton btn = new InlineKeyboardButton("В корзину");
+            btn.setCallbackData("add_" + p.id);
+            InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
+            markup.setKeyboard(List.of(List.of(btn)));
+            m.setReplyMarkup(markup);
+            send(m);
         }
     }
 
     private double calculateTotal(UserSession session) {
         double total = 0.0;
-        for (var entry : session.getCart().entrySet()) {
+        for (Map.Entry<Integer, Integer> entry : session.getCart().entrySet()) {
             Product p = db.getProductById(entry.getKey());
-            if (p != null) {
-                total += p.price * entry.getValue();
-            }
+            if (p != null) total += p.price * entry.getValue();
         }
         return total;
+    }
+
+    private void ensureUser(Long chatId, UserSession session, org.telegram.telegrambots.meta.api.objects.User tgUser) {
+        if (session.getUser() == null) {
+            String fullName = tgUser != null
+                ? (tgUser.getFirstName() + (tgUser.getLastName() != null ? " " + tgUser.getLastName() : ""))
+                : null;
+            User user = db.getOrCreateUser(chatId, fullName);
+            session.setUser(user);
+        }
+    }
+
+    private String roleCodeToName(String code) {
+        return switch (code) {
+            case "admin" -> "Администратор";
+            case "florist" -> "Флорист";
+            default -> "Клиент";
+        };
     }
 }
