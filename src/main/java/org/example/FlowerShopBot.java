@@ -3,25 +3,35 @@ package org.example;
 import org.telegram.telegrambots.bots.DefaultBotOptions;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
+import org.telegram.telegrambots.meta.api.objects.PhotoSize;
 import org.telegram.telegrambots.meta.api.objects.Update;
-import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
-import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
-public class FlowerShopBot extends TelegramLongPollingBot {
+public class FlowerShopBot extends TelegramLongPollingBot implements MessageSender {
 
     private final ConcurrentHashMap<Long, UserSession> sessions = new ConcurrentHashMap<>();
     private final DatabaseService db = new DatabaseService();
+    private final ClientHandler clientHandler;
+    private final FloristHandler floristHandler;
+    private final AdminHandler adminHandler;
 
     public FlowerShopBot() {
         super();
+        this.clientHandler = new ClientHandler(db, this);
+        this.floristHandler = new FloristHandler(db, this);
+        this.adminHandler = new AdminHandler(db, this);
     }
 
     public FlowerShopBot(DefaultBotOptions options) {
         super(options);
+        this.clientHandler = new ClientHandler(db, this);
+        this.floristHandler = new FloristHandler(db, this);
+        this.adminHandler = new AdminHandler(db, this);
     }
 
     @Override
@@ -38,7 +48,8 @@ public class FlowerShopBot extends TelegramLongPollingBot {
         return sessions.computeIfAbsent(chatId, UserSession::new);
     }
 
-    private void send(SendMessage msg) {
+    @Override
+    public void send(SendMessage msg) {
         try {
             execute(msg);
         } catch (TelegramApiException e) {
@@ -46,18 +57,35 @@ public class FlowerShopBot extends TelegramLongPollingBot {
         }
     }
 
-    private void sendText(Long chatId, String text) {
+    @Override
+    public void sendText(Long chatId, String text) {
         SendMessage msg = new SendMessage();
         msg.setChatId(chatId.toString());
         msg.setText(text);
+        msg.setParseMode("Markdown");
         send(msg);
+    }
+
+    @Override
+    public void sendPhoto(SendPhoto photo) {
+        try {
+            execute(photo);
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+        }
     }
 
     @Override
     public void onUpdateReceived(Update update) {
         try {
-            if (update.hasMessage() && update.getMessage().hasText()) {
-                handleText(update.getMessage().getChatId(), update.getMessage().getText());
+            if (update.hasMessage()) {
+                Long chatId = update.getMessage().getChatId();
+
+                if (update.getMessage().hasPhoto()) {
+                    handlePhoto(chatId, update);
+                } else if (update.getMessage().hasText()) {
+                    handleText(chatId, update.getMessage().getText());
+                }
             } else if (update.hasCallbackQuery()) {
                 handleCallback(
                         update.getCallbackQuery().getMessage().getChatId(),
@@ -69,141 +97,168 @@ public class FlowerShopBot extends TelegramLongPollingBot {
         }
     }
 
+    private void handlePhoto(Long chatId, Update update) {
+        UserSession session = getSession(chatId);
+
+        if (session.getState() == UserState.FLORIST_AWAITING_PHOTO) {
+            List<PhotoSize> photos = update.getMessage().getPhoto();
+            PhotoSize largest = photos.stream()
+                    .max(Comparator.comparingInt(PhotoSize::getFileSize))
+                    .orElse(null);
+
+            if (largest != null) {
+                floristHandler.handlePhotoReceived(chatId, session,
+                        largest.getFileId());
+            } else {
+                sendText(chatId, "❌ Не удалось получить фото. Попробуйте ещё раз.");
+            }
+        } else {
+            sendText(chatId, "📸 Фото не ожидается в данный момент.");
+        }
+    }
+
     private void handleText(Long chatId, String text) {
         UserSession session = getSession(chatId);
 
-        if (text.equals("/start")) {
+        if (session.getUser() == null && !text.equals("/start")) {
             User user = db.getOrCreateUser(chatId, null);
             session.setUser(user);
-            session.setState(UserState.DEFAULT);
-            session.clearCart();
-            sendText(chatId, "🌸 Добро пожаловать в цветочный магазин!\n\n/catalog — Каталог\n/cart — Корзина\n/admin — Админ-панель");
-            return;
         }
 
-        if (text.equals("/cancel")) {
-            session.setState(UserState.DEFAULT);
-            sendText(chatId, "❌ Действие отменено.");
-            return;
+        switch (text) {
+            case "/start":
+                clientHandler.handleStart(chatId, session);
+                return;
+            case "/cancel":
+                session.setState(UserState.DEFAULT);
+                session.setCurrentOrderId(null);
+                sendText(chatId, "❌ Действие отменено.");
+                return;
+            case "/catalog":
+                clientHandler.handleCatalog(chatId, session);
+                return;
+            case "/cart":
+                clientHandler.handleCart(chatId, session);
+                return;
+            case "/orders":
+                clientHandler.handleOrders(chatId, session);
+                return;
+            case "/florist":
+                if (db.isFlorist(chatId)) {
+                    floristHandler.handleFloristMenu(chatId);
+                } else {
+                    sendText(chatId, "⛔ У вас нет прав флориста.");
+                }
+                return;
+            case "/admin":
+                if (db.isAdmin(chatId)) {
+                    adminHandler.handleAdminMenu(chatId);
+                } else {
+                    sendText(chatId, "⛔ У вас нет прав администратора.");
+                }
+                return;
+            default:
+                break;
         }
 
-        if (text.equals("/admin")) {
-            if (db.isAdmin(chatId)) {
-                send(UIBuilder.buildAdminMenu(chatId));
-            } else {
-                sendText(chatId, "⛔ У вас нет прав администратора.");
-            }
-            return;
-        }
-
-        if (text.equals("/catalog")) {
-            session.setState(UserState.VIEWING_CATALOG);
-            for (Product p : db.getActiveProducts()) {
-                SendMessage m = new SendMessage();
-                m.setChatId(chatId.toString());
-                m.setText("🌸 " + p.name + "\n💰 " + p.price + " ₽");
-
-                InlineKeyboardButton btn = new InlineKeyboardButton("🛒 Добавить");
-                btn.setCallbackData("add_" + p.id);
-
-                InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
-                markup.setKeyboard(List.of(List.of(btn)));
-                m.setReplyMarkup(markup);
-
-                send(m);
-            }
-            return;
-        }
-
-        if (text.equals("/cart")) {
-            send(UIBuilder.buildCartMenu(chatId, session, db));
-            return;
-        }
-
-        // Обработка состояний
         switch (session.getState()) {
             case AWAITING_ADDRESS:
-                session.setAddress(text);
-                session.setState(UserState.AWAITING_TIME);
-                sendText(chatId, "📍 Адрес сохранён.\n\nВведите желаемое время доставки:");
+                clientHandler.handleAddressInput(chatId, session, text);
                 break;
-
             case AWAITING_TIME:
-                session.setScheduledTime(text);
-                session.setState(UserState.CONFIRMING_ORDER);
-                send(UIBuilder.buildConfirmMenu(chatId, session));
+                clientHandler.handleTimeInput(chatId, session, text);
                 break;
-
             default:
-                sendText(chatId, "Неизвестная команда.\nИспользуйте /catalog или /cart");
+                sendText(chatId, "Неизвестная команда.\n"
+                        + "/catalog — Каталог\n"
+                        + "/cart — Корзина\n"
+                        + "/orders — Мои заказы");
         }
     }
 
     private void handleCallback(Long chatId, String data) {
         UserSession session = getSession(chatId);
 
+        // ==================== CLIENT ====================
         if (data.startsWith("add_")) {
             int productId = Integer.parseInt(data.substring(4));
-            session.addToCart(productId);
-            sendText(chatId, "✅ Товар добавлен в корзину!");
+            clientHandler.handleAddToCart(chatId, session, productId);
         }
         else if (data.equals("clear_cart")) {
-            session.clearCart();
-            sendText(chatId, "🗑 Корзина очищена.");
+            clientHandler.handleClearCart(chatId, session);
         }
         else if (data.equals("checkout")) {
-            if (session.getCart().isEmpty()) {
-                sendText(chatId, "🛒 Корзина пуста!");
-                return;
-            }
-            session.setState(UserState.AWAITING_DELIVERY_TYPE);
-            send(UIBuilder.buildDeliveryMenu(chatId));
+            clientHandler.handleCheckout(chatId, session);
         }
         else if (data.equals("deliv_courier")) {
-            session.setDeliveryType("Доставка");
-            session.setState(UserState.AWAITING_ADDRESS);
-            sendText(chatId, "🚚 Введите адрес доставки:");
+            clientHandler.handleDeliveryCourier(chatId, session);
         }
         else if (data.equals("deliv_pickup")) {
-            session.setDeliveryType("Самовывоз");
-            session.setAddress("Самовывоз из магазина");
-            session.setState(UserState.AWAITING_TIME);
-            sendText(chatId, "🏪 Введите удобное время самовывоза:");
+            clientHandler.handleDeliveryPickup(chatId, session);
         }
         else if (data.equals("confirm_yes")) {
-            double total = calculateTotal(session);
-            int userId = (session.getUser() != null) ? session.getUser().getId() : 1;
+            clientHandler.handleConfirmOrder(chatId, session);
+        }
+        else if (data.startsWith("view_order_")) {
+            int orderId = Integer.parseInt(data.substring(11));
+            clientHandler.handleViewOrder(chatId, orderId);
+        }
+        else if (data.startsWith("photo_order_")) {
+            int orderId = Integer.parseInt(data.substring(12));
+            clientHandler.handleViewOrderPhoto(chatId, orderId);
+        }
+        else if (data.startsWith("client_confirm_")) {
+            int orderId = Integer.parseInt(data.substring(15));
+            clientHandler.handleClientConfirmOrder(chatId, orderId);
+        }
+        else if (data.startsWith("client_cancel_")) {
+            int orderId = Integer.parseInt(data.substring(14));
+            clientHandler.handleClientCancelOrder(chatId, orderId);
+        }
 
-            if (db.createOrder(session, userId, total)) {
-                sendText(chatId, "🎉 Заказ успешно оформлен!\nСумма: " + String.format("%.2f", total) + " ₽");
-                session.setState(UserState.DEFAULT);
-                session.clearCart();
-            } else {
-                sendText(chatId, "❌ Ошибка при создании заказа. Попробуйте позже.");
+        // ==================== FLORIST ====================
+        else if (data.startsWith("florist_")) {
+            if (!db.isFlorist(chatId)) {
+                sendText(chatId, "⛔ У вас нет прав флориста.");
+                return;
+            }
+            if (data.equals("florist_new_orders")) {
+                floristHandler.handleNewOrders(chatId);
+            } else if (data.equals("florist_my_orders")) {
+                floristHandler.handleMyOrders(chatId, session);
+            } else if (data.startsWith("florist_view_")) {
+                int orderId = Integer.parseInt(data.substring(13));
+                floristHandler.handleViewOrder(chatId, orderId);
+            } else if (data.startsWith("florist_accept_")) {
+                int orderId = Integer.parseInt(data.substring(15));
+                floristHandler.handleAcceptOrder(chatId, session, orderId);
+            } else if (data.startsWith("florist_reject_")) {
+                int orderId = Integer.parseInt(data.substring(15));
+                floristHandler.handleRejectOrder(chatId, orderId);
+            } else if (data.startsWith("florist_assembled_")) {
+                int orderId = Integer.parseInt(data.substring(18));
+                floristHandler.handleAssembled(chatId, session, orderId);
             }
         }
-        else if (data.equals("admin_warehouse")) {
-            List<InventoryItem> deficient = db.getDeficientInventory();
-            if (deficient.isEmpty()) {
-                sendText(chatId, "✅ На складе всё в порядке.");
-            } else {
-                send(UIBuilder.buildWarehouseDeficiencyMenu(chatId, deficient));
-            }
-        }
-        else if (data.equals("admin_create_supply")) {
-            db.replenishInventory();
-            sendText(chatId, "✅ Поставка принята! Остатки на складе обновлены.");
-        }
-    }
 
-    private double calculateTotal(UserSession session) {
-        double total = 0.0;
-        for (var entry : session.getCart().entrySet()) {
-            Product p = db.getProductById(entry.getKey());
-            if (p != null) {
-                total += p.price * entry.getValue();
+        // ==================== ADMIN ====================
+        else if (data.startsWith("admin_")) {
+            if (!db.isAdmin(chatId)) {
+                sendText(chatId, "⛔ У вас нет прав администратора.");
+                return;
+            }
+            if (data.equals("admin_inventory")) {
+                adminHandler.handleAllInventory(chatId);
+            } else if (data.equals("admin_warehouse")) {
+                adminHandler.handleWarehouseDeficiency(chatId);
+            } else if (data.equals("admin_create_supply")) {
+                adminHandler.handleCreateSupply(chatId);
+            } else if (data.equals("admin_pending_supplies")) {
+                adminHandler.handlePendingSupplies(chatId);
+            } else if (data.startsWith("admin_confirm_supply_")) {
+                int supplyOrderId = Integer.parseInt(data.substring(21));
+                adminHandler.handleConfirmSupply(chatId, supplyOrderId);
             }
         }
-        return total;
     }
 }
