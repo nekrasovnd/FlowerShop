@@ -642,6 +642,165 @@ public class DatabaseService {
         return null;
     }
 
+    // ==================== REVIEWS ====================
+
+    public void ensureReviewsTable() {
+        String sql = """
+            CREATE TABLE IF NOT EXISTS reviews (
+              id         INTEGER PRIMARY KEY AUTOINCREMENT,
+              order_id   INTEGER NOT NULL REFERENCES orders(id),
+              user_id    INTEGER NOT NULL REFERENCES users(id),
+              text       TEXT NOT NULL DEFAULT '',
+              rating     INTEGER NOT NULL DEFAULT 5,
+              created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """;
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            stmt.execute(sql);
+        } catch (SQLException e) { e.printStackTrace(); }
+    }
+
+    public boolean createReview(int orderId, int userId, String text, int rating) {
+        String sql = "INSERT INTO reviews (order_id, user_id, text, rating) VALUES (?, ?, ?, ?)";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setInt(1, orderId);
+            pstmt.setInt(2, userId);
+            pstmt.setString(3, text);
+            pstmt.setInt(4, rating);
+            return pstmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public boolean hasReview(int orderId) {
+        String sql = "SELECT 1 FROM reviews WHERE order_id = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setInt(1, orderId);
+            return pstmt.executeQuery().next();
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    // ==================== ADMIN: CATALOG ====================
+
+    public int addProduct(String name, String composition, double price) {
+        String sql = "INSERT INTO products (name, composition, price, is_active, status) VALUES (?, ?, ?, 1, 'available')";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            pstmt.setString(1, name);
+            pstmt.setString(2, composition);
+            pstmt.setDouble(3, price);
+            pstmt.executeUpdate();
+            ResultSet keys = pstmt.getGeneratedKeys();
+            if (keys.next()) return keys.getInt(1);
+        } catch (SQLException e) { e.printStackTrace(); }
+        return -1;
+    }
+
+    public boolean deleteProduct(int productId) {
+        String sql = "UPDATE products SET is_active = 0, status = 'unavailable' WHERE id = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setInt(1, productId);
+            return pstmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    // ==================== ADMIN: STATISTICS ====================
+
+    public OrderStats getOrderStats() {
+        int total = 0, completed = 0, cancelled = 0, active = 0;
+        double revenue = 0;
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM orders");
+            if (rs.next()) total = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COUNT(*) FROM orders WHERE status = '" + OrderStatus.COMPLETED.getDisplayName() + "'");
+            if (rs.next()) completed = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COUNT(*) FROM orders WHERE status = '" + OrderStatus.CANCELLED.getDisplayName() + "'");
+            if (rs.next()) cancelled = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COUNT(*) FROM orders WHERE status NOT IN ('"
+                    + OrderStatus.COMPLETED.getDisplayName() + "','"
+                    + OrderStatus.CANCELLED.getDisplayName() + "','"
+                    + OrderStatus.CANNOT_FULFILL.getDisplayName() + "')");
+            if (rs.next()) active = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status = '"
+                    + OrderStatus.COMPLETED.getDisplayName() + "'");
+            if (rs.next()) revenue = rs.getDouble(1);
+        } catch (SQLException e) { e.printStackTrace(); }
+        return new OrderStats(total, completed, cancelled, active, revenue);
+    }
+
+    // ==================== ADMIN: USERS LIST ====================
+
+    public List<UserInfo> getAllUsers() {
+        List<UserInfo> users = new ArrayList<>();
+        String sql = """
+            SELECT u.id, u.telegram_id, u.full_name,
+                   COALESCE(GROUP_CONCAT(r.name, ', '), 'нет ролей') as roles
+            FROM users u
+            LEFT JOIN user_roles ur ON u.id = ur.user_id
+            LEFT JOIN roles r ON ur.role_id = r.id
+            GROUP BY u.id
+            ORDER BY u.id
+            """;
+        try (Connection conn = getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                users.add(new UserInfo(rs.getInt("id"), rs.getLong("telegram_id"),
+                    rs.getString("full_name"), rs.getString("roles")));
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return users;
+    }
+
+    // ==================== ADMIN: ORDERS ====================
+
+    public List<Order> getNewOrders() {
+        return getOrdersByStatus(OrderStatus.CREATED.getDisplayName());
+    }
+
+    public List<Order> getAllActiveOrders() {
+        List<Order> orders = new ArrayList<>();
+        String sql = """
+            SELECT id, user_id, florist_id, status, delivery_type,
+                   address, scheduled_at, total_amount, created_at
+            FROM orders WHERE status NOT IN (?, ?, ?)
+            ORDER BY id DESC
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, OrderStatus.COMPLETED.getDisplayName());
+            pstmt.setString(2, OrderStatus.CANCELLED.getDisplayName());
+            pstmt.setString(3, OrderStatus.CANNOT_FULFILL.getDisplayName());
+            ResultSet rs = pstmt.executeQuery();
+            while (rs.next()) {
+                Integer floristId = rs.getObject("florist_id") != null ? rs.getInt("florist_id") : null;
+                orders.add(new Order(
+                        rs.getInt("id"), rs.getInt("user_id"), floristId,
+                        rs.getString("status"), rs.getString("delivery_type"),
+                        rs.getString("address"),
+                        rs.getString("scheduled_at"), rs.getDouble("total_amount"),
+                        rs.getString("created_at")
+                ));
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return orders;
+    }
+
     // ==================== DISCOUNTS ====================
 
     public static double calculateDiscount(double subtotal) {

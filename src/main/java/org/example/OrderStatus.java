@@ -7,7 +7,7 @@ public enum OrderStatus {
     AWAITING_CLIENT("Ожидает подтверждения клиентом"),
     CONFIRMED("Подтверждён"),
     CANCELLED("Отменён"),
-    COMPLETED("completed");
+    COMPLETED("Выдан");
 
     private final String displayName;
 

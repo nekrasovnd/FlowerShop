@@ -22,6 +22,7 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
 
     public FlowerShopBot() {
         super();
+        db.ensureReviewsTable();
         this.clientHandler = new ClientHandler(db, this);
         this.floristHandler = new FloristHandler(db, this);
         this.adminHandler = new AdminHandler(db, this);
@@ -29,6 +30,7 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
 
     public FlowerShopBot(DefaultBotOptions options) {
         super(options);
+        db.ensureReviewsTable();
         this.clientHandler = new ClientHandler(db, this);
         this.floristHandler = new FloristHandler(db, this);
         this.adminHandler = new AdminHandler(db, this);
@@ -168,6 +170,9 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
             case AWAITING_TIME:
                 clientHandler.handleTimeInput(chatId, session, text);
                 break;
+            case AWAITING_REVIEW_TEXT:
+                clientHandler.handleReviewText(chatId, session, text);
+                break;
             case ADMIN_AWAITING_ROLE_TELEGRAM_ID:
                 if ("_view_".equals(session.getPendingRole())) {
                     adminHandler.handleViewUserRolesId(chatId, session, text);
@@ -177,6 +182,15 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
                 break;
             case ADMIN_AWAITING_REMOVE_ROLE_TELEGRAM_ID:
                 adminHandler.handleRemoveRoleId(chatId, session, text);
+                break;
+            case ADMIN_ADD_PRODUCT_NAME:
+                adminHandler.handleAddProductName(chatId, session, text);
+                break;
+            case ADMIN_ADD_PRODUCT_DESC:
+                adminHandler.handleAddProductDesc(chatId, session, text);
+                break;
+            case ADMIN_ADD_PRODUCT_PRICE:
+                adminHandler.handleAddProductPrice(chatId, session, text);
                 break;
             default:
                 sendText(chatId, "Неизвестная команда.\n"
@@ -225,6 +239,17 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
             int orderId = Integer.parseInt(data.substring(14));
             clientHandler.handleClientCancelOrder(chatId, orderId);
         }
+        else if (data.equals("cancel_order")) {
+            clientHandler.handleCancelCheckout(chatId, session);
+        }
+        else if (data.startsWith("review_order_")) {
+            int orderId = Integer.parseInt(data.substring(13));
+            clientHandler.handleStartReview(chatId, session, orderId);
+        }
+        else if (data.startsWith("review_rating_")) {
+            int rating = Integer.parseInt(data.substring(14));
+            clientHandler.handleReviewRating(chatId, session, rating);
+        }
 
         // ==================== FLORIST ====================
         else if (data.startsWith("florist_")) {
@@ -232,7 +257,9 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
                 sendText(chatId, "⛔ У вас нет прав флориста.");
                 return;
             }
-            if (data.equals("florist_new_orders")) {
+            if (data.equals("florist_inventory")) {
+                floristHandler.handleInventory(chatId);
+            } else if (data.equals("florist_new_orders")) {
                 floristHandler.handleNewOrders(chatId);
             } else if (data.equals("florist_my_orders")) {
                 floristHandler.handleMyOrders(chatId, session);
@@ -257,7 +284,29 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
                 sendText(chatId, "⛔ У вас нет прав администратора.");
                 return;
             }
-            if (data.equals("admin_inventory")) {
+            if (data.equals("admin_menu")) {
+                adminHandler.handleAdminMenu(chatId);
+            } else if (data.equals("admin_orders")) {
+                adminHandler.handleOrdersList(chatId);
+            } else if (data.startsWith("admin_view_order_")) {
+                int orderId = Integer.parseInt(data.substring(17));
+                adminHandler.handleViewOrder(chatId, orderId);
+            } else if (data.startsWith("admin_complete_order_")) {
+                int orderId = Integer.parseInt(data.substring(21));
+                adminHandler.handleCompleteOrder(chatId, orderId);
+            } else if (data.startsWith("admin_cancel_order_")) {
+                int orderId = Integer.parseInt(data.substring(19));
+                adminHandler.handleCancelOrder(chatId, orderId);
+            } else if (data.equals("admin_catalog")) {
+                adminHandler.handleCatalogMenu(chatId);
+            } else if (data.equals("admin_add_product")) {
+                adminHandler.handleAddProductStart(chatId, session);
+            } else if (data.startsWith("admin_delete_product_")) {
+                int productId = Integer.parseInt(data.substring(21));
+                adminHandler.handleDeleteProduct(chatId, productId);
+            } else if (data.equals("admin_stats")) {
+                adminHandler.handleStats(chatId);
+            } else if (data.equals("admin_inventory")) {
                 adminHandler.handleAllInventory(chatId);
             } else if (data.equals("admin_warehouse")) {
                 adminHandler.handleWarehouseDeficiency(chatId);
@@ -271,15 +320,49 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
             } else if (data.equals("admin_roles")) {
                 adminHandler.handleRolesMenu(chatId);
             } else if (data.equals("admin_assign_florist")) {
-                adminHandler.handleAssignRoleStart(chatId, session, "florist");
+                List<UserInfo> users = db.getAllUsers();
+                send(UIBuilder.buildUserListForRole(chatId, users, "assign", "florist"));
             } else if (data.equals("admin_assign_admin")) {
-                adminHandler.handleAssignRoleStart(chatId, session, "admin");
+                List<UserInfo> users = db.getAllUsers();
+                send(UIBuilder.buildUserListForRole(chatId, users, "assign", "admin"));
             } else if (data.equals("admin_remove_florist")) {
-                adminHandler.handleRemoveRoleStart(chatId, session, "florist");
+                List<UserInfo> users = db.getAllUsers();
+                send(UIBuilder.buildUserListForRole(chatId, users, "remove", "florist"));
             } else if (data.equals("admin_remove_admin")) {
-                adminHandler.handleRemoveRoleStart(chatId, session, "admin");
+                List<UserInfo> users = db.getAllUsers();
+                send(UIBuilder.buildUserListForRole(chatId, users, "remove", "admin"));
             } else if (data.equals("admin_view_roles")) {
                 adminHandler.handleViewUserRoles(chatId, session);
+            }
+        }
+
+        // ==================== ADMIN: ROLE VIA USER LIST ====================
+        else if (data.startsWith("assign_user_") || data.startsWith("remove_user_")) {
+            if (!db.isAdmin(chatId)) {
+                sendText(chatId, "⛔ У вас нет прав администратора.");
+                return;
+            }
+            boolean isAssign = data.startsWith("assign_user_");
+            String rest = data.substring(isAssign ? 12 : 12);
+            int lastUnderscore = rest.lastIndexOf('_');
+            long targetId = Long.parseLong(rest.substring(0, lastUnderscore));
+            String roleCode = rest.substring(lastUnderscore + 1);
+            String roleName = roleCode.equals("florist") ? "Флорист" : "Администратор";
+
+            if (isAssign) {
+                User targetUser = db.getUserByTelegramId(targetId);
+                if (db.assignRole(targetId, roleCode)) {
+                    String name = (targetUser != null) ? targetUser.getUsername() : String.valueOf(targetId);
+                    sendText(chatId, "✅ Роль *" + roleName + "* назначена пользователю " + name + ".");
+                } else {
+                    sendText(chatId, "⚠️ Роль уже назначена или произошла ошибка.");
+                }
+            } else {
+                if (db.removeRole(targetId, roleCode)) {
+                    sendText(chatId, "✅ Роль *" + roleName + "* снята с пользователя (ID: " + targetId + ").");
+                } else {
+                    sendText(chatId, "⚠️ У пользователя нет этой роли или произошла ошибка.");
+                }
             }
         }
     }
