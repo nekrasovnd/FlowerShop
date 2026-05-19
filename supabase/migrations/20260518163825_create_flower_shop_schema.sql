@@ -139,6 +139,16 @@ CREATE TABLE IF NOT EXISTS order_items (
   unit_price NUMERIC(10,2) NOT NULL DEFAULT 0
 );
 
+-- Reviews
+CREATE TABLE IF NOT EXISTS reviews (
+  id         SERIAL PRIMARY KEY,
+  order_id   INTEGER NOT NULL REFERENCES orders(id),
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  text       TEXT NOT NULL DEFAULT '',
+  rating     INTEGER NOT NULL DEFAULT 5,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Seed: some sample inventory
 INSERT INTO inventory (item_name, quantity_available, min_stock_level, unit) VALUES
   ('Роза красная',    50, 10, 'шт'),

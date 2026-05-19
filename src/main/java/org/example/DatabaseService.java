@@ -96,6 +96,16 @@ public class DatabaseService {
               quantity   INTEGER NOT NULL DEFAULT 1,
               unit_price REAL NOT NULL DEFAULT 0
             )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS reviews (
+              id         INTEGER PRIMARY KEY AUTOINCREMENT,
+              order_id   INTEGER NOT NULL REFERENCES orders(id),
+              user_id    INTEGER NOT NULL REFERENCES users(id),
+              text       TEXT NOT NULL DEFAULT '',
+              rating     INTEGER NOT NULL DEFAULT 5,
+              created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
             """
         };
 
@@ -545,5 +555,140 @@ public class DatabaseService {
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             stmt.executeUpdate(sql);
         } catch (SQLException e) { e.printStackTrace(); }
+    }
+
+    // ==================== REVIEWS ====================
+    public boolean createReview(int orderId, int userId, String text, int rating) {
+        String sql = "INSERT INTO reviews (order_id, user_id, text, rating) VALUES (?, ?, ?, ?)";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setInt(1, orderId);
+            pstmt.setInt(2, userId);
+            pstmt.setString(3, text);
+            pstmt.setInt(4, rating);
+            return pstmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public boolean hasReview(int orderId) {
+        String sql = "SELECT 1 FROM reviews WHERE order_id = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setInt(1, orderId);
+            return pstmt.executeQuery().next();
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public List<ReviewInfo> getReviewsByProduct(int productId) {
+        List<ReviewInfo> reviews = new ArrayList<>();
+        String sql = """
+            SELECT r.id, r.order_id, r.text, r.rating, r.created_at
+            FROM reviews r
+            JOIN order_items oi ON r.order_id = oi.order_id
+            WHERE oi.product_id = ?
+            ORDER BY r.created_at DESC
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setInt(1, productId);
+            ResultSet rs = pstmt.executeQuery();
+            while (rs.next()) {
+                reviews.add(new ReviewInfo(rs.getInt("id"), rs.getInt("order_id"),
+                    rs.getString("text"), rs.getInt("rating"), rs.getString("created_at")));
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return reviews;
+    }
+
+    // ==================== ADMIN: CATALOG ====================
+    public int addProduct(String name, String description, double price) {
+        String sql = "INSERT INTO products (name, description, price, is_active, status) VALUES (?, ?, ?, 1, 'available')";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            pstmt.setString(1, name);
+            pstmt.setString(2, description);
+            pstmt.setDouble(3, price);
+            pstmt.executeUpdate();
+            ResultSet keys = pstmt.getGeneratedKeys();
+            if (keys.next()) return keys.getInt(1);
+        } catch (SQLException e) { e.printStackTrace(); }
+        return -1;
+    }
+
+    public boolean deleteProduct(int productId) {
+        String sql = "UPDATE products SET is_active = 0, status = 'unavailable' WHERE id = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setInt(1, productId);
+            return pstmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public List<Product> getAllProducts() {
+        List<Product> products = new ArrayList<>();
+        String sql = "SELECT id, name, description, price FROM products WHERE is_active = 1";
+        try (Connection conn = getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                products.add(new Product(rs.getInt("id"), rs.getString("name"), rs.getString("description"), rs.getDouble("price")));
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return products;
+    }
+
+    // ==================== ADMIN: STATISTICS ====================
+    public OrderStats getOrderStats() {
+        int total = 0, completed = 0, cancelled = 0, active = 0;
+        double revenue = 0;
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM orders");
+            if (rs.next()) total = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COUNT(*) FROM orders WHERE status = 'Выдан'");
+            if (rs.next()) completed = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COUNT(*) FROM orders WHERE status = 'Отменён'");
+            if (rs.next()) cancelled = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COUNT(*) FROM orders WHERE status NOT IN ('Выдан','Отменён','Невозможно выполнить')");
+            if (rs.next()) active = rs.getInt(1);
+
+            rs = stmt.executeQuery("SELECT COALESCE(SUM(final_amount),0) FROM orders WHERE status = 'Выдан'");
+            if (rs.next()) revenue = rs.getDouble(1);
+        } catch (SQLException e) { e.printStackTrace(); }
+        return new OrderStats(total, completed, cancelled, active, revenue);
+    }
+
+    // ==================== ADMIN: USERS LIST ====================
+    public List<UserInfo> getAllUsers() {
+        List<UserInfo> users = new ArrayList<>();
+        String sql = """
+            SELECT u.id, u.telegram_id, u.full_name,
+                   COALESCE(GROUP_CONCAT(r.name, ', '), 'нет ролей') as roles
+            FROM users u
+            LEFT JOIN user_roles ur ON u.id = ur.user_id
+            LEFT JOIN roles r ON ur.role_id = r.id
+            GROUP BY u.id
+            ORDER BY u.id
+            """;
+        try (Connection conn = getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                users.add(new UserInfo(rs.getInt("id"), rs.getLong("telegram_id"),
+                    rs.getString("full_name"), rs.getString("roles")));
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return users;
     }
 }

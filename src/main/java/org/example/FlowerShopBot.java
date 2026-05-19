@@ -194,6 +194,35 @@ public class FlowerShopBot extends TelegramLongPollingBot {
                     sendText(chatId, "Введите числовой Telegram ID.");
                 }
             }
+            case AWAITING_REVIEW_TEXT -> {
+                session.setPendingReviewText(text);
+                session.setState(UserState.AWAITING_REVIEW_RATING);
+                send(UIBuilder.buildRatingMenu(chatId));
+            }
+            case ADMIN_ADD_PRODUCT_NAME -> {
+                session.setPendingProductName(text);
+                session.setState(UserState.ADMIN_ADD_PRODUCT_DESC);
+                sendText(chatId, "Введите описание товара:");
+            }
+            case ADMIN_ADD_PRODUCT_DESC -> {
+                session.setPendingProductDesc(text);
+                session.setState(UserState.ADMIN_ADD_PRODUCT_PRICE);
+                sendText(chatId, "Введите цену (число):");
+            }
+            case ADMIN_ADD_PRODUCT_PRICE -> {
+                try {
+                    double price = Double.parseDouble(text.trim());
+                    int newId = db.addProduct(session.getPendingProductName(), session.getPendingProductDesc(), price);
+                    if (newId > 0) {
+                        sendMarkdown(chatId, "Товар *" + session.getPendingProductName() + "* добавлен (ID: " + newId + ").");
+                    } else {
+                        sendText(chatId, "Ошибка при добавлении товара.");
+                    }
+                    session.setState(UserState.DEFAULT);
+                } catch (NumberFormatException e) {
+                    sendText(chatId, "Введите корректную цену (число).");
+                }
+            }
             default -> sendText(chatId, "Неизвестная команда. Используйте /catalog, /cart или /start.");
         }
     }
@@ -326,7 +355,8 @@ public class FlowerShopBot extends TelegramLongPollingBot {
             if (order == null) { sendText(chatId, "Заказ не найден."); return; }
             List<OrderItemInfo> items = db.getOrderItems(orderId);
             boolean canConfirm = "Ожидает подтверждения клиентом".equals(order.status);
-            send(UIBuilder.buildOrderDetail(chatId, order, items, canConfirm));
+            boolean canReview = "Выдан".equals(order.status) && !db.hasReview(orderId);
+            send(UIBuilder.buildOrderDetail(chatId, order, items, canConfirm, canReview));
         }
         else if (data.startsWith("client_confirm_")) {
             int orderId = Integer.parseInt(data.substring("client_confirm_".length()));
@@ -351,6 +381,10 @@ public class FlowerShopBot extends TelegramLongPollingBot {
         else if (data.equals("florist_my_orders")) {
             List<OrderInfo> orders = db.getOrdersByStatus("В работе");
             send(UIBuilder.buildFloristOrdersList(chatId, orders, "Заказы в работе"));
+        }
+        else if (data.equals("florist_inventory")) {
+            List<InventoryItem> items = db.getAllInventory();
+            send(UIBuilder.buildFloristInventory(chatId, items));
         }
         else if (data.startsWith("florist_order_")) {
             int orderId = Integer.parseInt(data.substring("florist_order_".length()));
@@ -422,12 +456,30 @@ public class FlowerShopBot extends TelegramLongPollingBot {
             send(UIBuilder.buildRolesMenu(chatId));
         }
         else if (data.equals("admin_assign_role")) {
-            session.setState(UserState.ADMIN_ASSIGN_ROLE_WAIT_ID);
-            sendText(chatId, "Введите Telegram ID пользователя, которому хотите назначить роль:");
+            List<UserInfo> users = db.getAllUsers();
+            send(UIBuilder.buildUsersListMenu(chatId, users, "assign_role"));
         }
         else if (data.equals("admin_remove_role")) {
-            session.setState(UserState.ADMIN_REMOVE_ROLE_WAIT_ID);
-            sendText(chatId, "Введите Telegram ID пользователя, у которого хотите снять роль:");
+            List<UserInfo> users = db.getAllUsers();
+            send(UIBuilder.buildUsersListMenu(chatId, users, "remove_role"));
+        }
+        else if (data.startsWith("assign_role_user_")) {
+            long targetId = Long.parseLong(data.substring("assign_role_user_".length()));
+            session.setPendingRoleTargetId(targetId);
+            session.setState(UserState.ADMIN_ASSIGN_ROLE_WAIT_ROLE);
+            User target = db.getUserByTelegramId(targetId);
+            String currentRoles = db.getUserRoles(targetId);
+            sendMarkdown(chatId, "Пользователь: *" + (target != null ? target.getUsername() : String.valueOf(targetId)) + "*\nТекущие роли: " + currentRoles);
+            send(UIBuilder.buildRoleSelectMenu(chatId, "assign_role"));
+        }
+        else if (data.startsWith("remove_role_user_")) {
+            long targetId = Long.parseLong(data.substring("remove_role_user_".length()));
+            session.setPendingRoleTargetId(targetId);
+            session.setState(UserState.ADMIN_ASSIGN_ROLE_WAIT_ROLE);
+            User target = db.getUserByTelegramId(targetId);
+            String currentRoles = db.getUserRoles(targetId);
+            sendMarkdown(chatId, "Пользователь: *" + (target != null ? target.getUsername() : String.valueOf(targetId)) + "*\nТекущие роли: " + currentRoles);
+            send(UIBuilder.buildRoleSelectMenu(chatId, "remove_role"));
         }
         else if (data.startsWith("assign_role_")) {
             String roleCode = data.substring("assign_role_".length());
@@ -456,6 +508,57 @@ public class FlowerShopBot extends TelegramLongPollingBot {
             }
             session.setState(UserState.DEFAULT);
             session.setPendingRoleTargetId(null);
+        }
+        // --- REVIEWS ---
+        else if (data.startsWith("leave_review_")) {
+            int orderId = Integer.parseInt(data.substring("leave_review_".length()));
+            if (db.hasReview(orderId)) {
+                sendText(chatId, "Вы уже оставили отзыв к этому заказу.");
+                return;
+            }
+            session.setPendingReviewOrderId(orderId);
+            session.setState(UserState.AWAITING_REVIEW_TEXT);
+            send(UIBuilder.buildReviewPrompt(chatId, orderId));
+        }
+        else if (data.startsWith("rating_")) {
+            int rating = Integer.parseInt(data.substring("rating_".length()));
+            if (session.getState() != UserState.AWAITING_REVIEW_RATING) {
+                sendText(chatId, "Ошибка: отзыв не ожидается.");
+                return;
+            }
+            ensureUser(chatId, session, null);
+            if (session.getUser() == null) { sendText(chatId, "Введите /start."); return; }
+            boolean ok = db.createReview(session.getPendingReviewOrderId(), session.getUser().getId(),
+                session.getPendingReviewText(), rating);
+            if (ok) {
+                sendMarkdown(chatId, "Спасибо за отзыв! Оценка: " + rating + "/5");
+            } else {
+                sendText(chatId, "Ошибка при сохранении отзыва.");
+            }
+            session.setState(UserState.DEFAULT);
+        }
+        // --- ADMIN: CATALOG MANAGEMENT ---
+        else if (data.equals("admin_catalog")) {
+            List<Product> products = db.getAllProducts();
+            send(UIBuilder.buildCatalogManageMenu(chatId, products));
+        }
+        else if (data.equals("admin_add_product")) {
+            session.setState(UserState.ADMIN_ADD_PRODUCT_NAME);
+            sendText(chatId, "Введите название нового товара:");
+        }
+        else if (data.startsWith("admin_del_product_")) {
+            int productId = Integer.parseInt(data.substring("admin_del_product_".length()));
+            Product p = db.getProductById(productId);
+            if (db.deleteProduct(productId)) {
+                sendMarkdown(chatId, "Товар *" + (p != null ? p.name : "#" + productId) + "* удалён из каталога.");
+            } else {
+                sendText(chatId, "Ошибка при удалении товара.");
+            }
+        }
+        // --- ADMIN: STATISTICS ---
+        else if (data.equals("admin_stats")) {
+            OrderStats stats = db.getOrderStats();
+            send(UIBuilder.buildStatsMenu(chatId, stats));
         }
     }
 

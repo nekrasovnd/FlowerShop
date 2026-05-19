@@ -134,7 +134,7 @@ public class UIBuilder {
         return msg;
     }
 
-    public static SendMessage buildOrderDetail(Long chatId, OrderInfo order, List<OrderItemInfo> items, boolean canConfirm) {
+    public static SendMessage buildOrderDetail(Long chatId, OrderInfo order, List<OrderItemInfo> items, boolean canConfirm, boolean canReview) {
         StringBuilder sb = new StringBuilder("*Заказ #").append(order.id).append("*\n\n");
         sb.append("Статус: ").append(order.status).append("\n");
         sb.append("Способ: ").append(order.deliveryType).append("\n");
@@ -155,16 +155,19 @@ public class UIBuilder {
 
         SendMessage msg = createMsg(chatId, sb.toString());
 
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         if (canConfirm) {
-            List<List<InlineKeyboardButton>> rows = new ArrayList<>();
             rows.add(List.of(
                 button("Подтвердить получение", "client_confirm_" + order.id),
                 button("Отменить заказ", "client_cancel_" + order.id)
             ));
-            msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         } else if ("Создан".equals(order.status) || "Подтверждён".equals(order.status)) {
-            List<List<InlineKeyboardButton>> rows = new ArrayList<>();
             rows.add(List.of(button("Отменить заказ", "client_cancel_" + order.id)));
+        }
+        if (canReview) {
+            rows.add(List.of(button("Оставить отзыв", "leave_review_" + order.id)));
+        }
+        if (!rows.isEmpty()) {
             msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         }
 
@@ -178,6 +181,7 @@ public class UIBuilder {
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         rows.add(List.of(button("Новые заказы (Подтверждён)", "florist_new_orders")));
         rows.add(List.of(button("Мои заказы в работе", "florist_my_orders")));
+        rows.add(List.of(button("Остатки на складе", "florist_inventory")));
         msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         return msg;
     }
@@ -232,7 +236,9 @@ public class UIBuilder {
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         rows.add(List.of(button("Склад", "admin_warehouse")));
         rows.add(List.of(button("Заказы (Создан)", "admin_orders_created")));
+        rows.add(List.of(button("Управление каталогом", "admin_catalog")));
         rows.add(List.of(button("Управление ролями", "admin_roles")));
+        rows.add(List.of(button("Статистика", "admin_stats")));
         msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         return msg;
     }
@@ -294,5 +300,84 @@ public class UIBuilder {
         rows.add(List.of(button("Клиент", action + "_client")));
         msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         return msg;
+    }
+
+    // ==================== REVIEW MENUS ====================
+
+    public static SendMessage buildReviewPrompt(Long chatId, int orderId) {
+        SendMessage msg = createMsg(chatId, "*Оставить отзыв по заказу #" + orderId + "*\n\nНапишите текст отзыва:");
+        return msg;
+    }
+
+    public static SendMessage buildRatingMenu(Long chatId) {
+        SendMessage msg = createMsg(chatId, "*Оцените заказ от 1 до 5:*");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        rows.add(List.of(
+            button("1", "rating_1"),
+            button("2", "rating_2"),
+            button("3", "rating_3"),
+            button("4", "rating_4"),
+            button("5", "rating_5")
+        ));
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    // ==================== ADMIN: CATALOG MANAGEMENT ====================
+
+    public static SendMessage buildCatalogManageMenu(Long chatId, List<Product> products) {
+        StringBuilder sb = new StringBuilder("*Управление каталогом*\n\n");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        for (Product p : products) {
+            sb.append(p.name).append(" — ").append(String.format("%.0f", p.price)).append(" р.\n");
+            rows.add(List.of(button("Удалить: " + p.name, "admin_del_product_" + p.id)));
+        }
+        rows.add(List.of(button("Добавить новый товар", "admin_add_product")));
+        SendMessage msg = createMsg(chatId, sb.toString());
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    // ==================== ADMIN: STATISTICS ====================
+
+    public static SendMessage buildStatsMenu(Long chatId, OrderStats stats) {
+        StringBuilder sb = new StringBuilder("*Статистика заказов*\n\n");
+        sb.append("Всего заказов: ").append(stats.totalOrders).append("\n");
+        sb.append("Выполнено: ").append(stats.completedOrders).append("\n");
+        sb.append("Отменено: ").append(stats.cancelledOrders).append("\n");
+        sb.append("Активных: ").append(stats.activeOrders).append("\n\n");
+        sb.append("*Выручка: ").append(String.format("%.0f", stats.totalRevenue)).append(" р.*");
+        return createMsg(chatId, sb.toString());
+    }
+
+    // ==================== ADMIN: USERS LIST ====================
+
+    public static SendMessage buildUsersListMenu(Long chatId, List<UserInfo> users, String action) {
+        if (users.isEmpty()) {
+            return createMsg(chatId, "*Пользователей нет.*");
+        }
+        StringBuilder sb = new StringBuilder("*Выберите пользователя:*\n\n");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        for (UserInfo u : users) {
+            String label = u.fullName + " [" + u.roles + "]";
+            sb.append(u.fullName).append(" (ID: ").append(u.telegramId).append(") — ").append(u.roles).append("\n");
+            rows.add(List.of(button(label, action + "_user_" + u.telegramId)));
+        }
+        SendMessage msg = createMsg(chatId, sb.toString());
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    // ==================== FLORIST: INVENTORY VIEW ====================
+
+    public static SendMessage buildFloristInventory(Long chatId, List<InventoryItem> items) {
+        StringBuilder sb = new StringBuilder("*Остатки на складе:*\n\n");
+        for (InventoryItem item : items) {
+            String marker = item.available < item.minLevel ? "⚠ " : "  ";
+            sb.append(marker).append(item.name).append(": ")
+              .append(String.format("%.0f", item.available)).append(" ")
+              .append(item.unit).append("\n");
+        }
+        return createMsg(chatId, sb.toString());
     }
 }
