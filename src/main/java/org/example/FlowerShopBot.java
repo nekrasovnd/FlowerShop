@@ -168,6 +168,16 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
             case AWAITING_TIME:
                 clientHandler.handleTimeInput(chatId, session, text);
                 break;
+            case ADMIN_AWAITING_ROLE_TELEGRAM_ID:
+                if ("_view_".equals(session.getPendingRole())) {
+                    adminHandler.handleViewUserRolesId(chatId, session, text);
+                } else {
+                    adminHandler.handleAssignRoleId(chatId, session, text);
+                }
+                break;
+            case ADMIN_AWAITING_REMOVE_ROLE_TELEGRAM_ID:
+                adminHandler.handleRemoveRoleId(chatId, session, text);
+                break;
             default:
                 sendText(chatId, "Неизвестная команда.\n"
                         + "/catalog — Каталог\n"
@@ -258,6 +268,18 @@ public class FlowerShopBot extends TelegramLongPollingBot implements MessageSend
             } else if (data.startsWith("admin_confirm_supply_")) {
                 int supplyOrderId = Integer.parseInt(data.substring(21));
                 adminHandler.handleConfirmSupply(chatId, supplyOrderId);
+            } else if (data.equals("admin_roles")) {
+                adminHandler.handleRolesMenu(chatId);
+            } else if (data.equals("admin_assign_florist")) {
+                adminHandler.handleAssignRoleStart(chatId, session, "florist");
+            } else if (data.equals("admin_assign_admin")) {
+                adminHandler.handleAssignRoleStart(chatId, session, "admin");
+            } else if (data.equals("admin_remove_florist")) {
+                adminHandler.handleRemoveRoleStart(chatId, session, "florist");
+            } else if (data.equals("admin_remove_admin")) {
+                adminHandler.handleRemoveRoleStart(chatId, session, "admin");
+            } else if (data.equals("admin_view_roles")) {
+                adminHandler.handleViewUserRoles(chatId, session);
             }
         }
     }

@@ -97,11 +97,14 @@ public class ClientHandler {
     public void handleTimeInput(Long chatId, UserSession session, String text) {
         session.setScheduledTime(text);
         session.setState(UserState.CONFIRMING_ORDER);
-        sender.send(UIBuilder.buildConfirmMenu(chatId, session));
+        double subtotal = calculateTotal(session);
+        sender.send(UIBuilder.buildConfirmMenu(chatId, session, subtotal));
     }
 
     public void handleConfirmOrder(Long chatId, UserSession session) {
-        double total = calculateTotal(session);
+        double subtotal = calculateTotal(session);
+        double discount = DatabaseService.calculateDiscount(subtotal);
+        double total = subtotal - (subtotal * discount);
         int userId = (session.getUser() != null) ? session.getUser().getId() : 1;
 
         int orderId = db.createOrder(session, userId, total);

@@ -10,7 +10,9 @@ enum UserState {
     AWAITING_ADDRESS,
     AWAITING_TIME,
     CONFIRMING_ORDER,
-    FLORIST_AWAITING_PHOTO
+    FLORIST_AWAITING_PHOTO,
+    ADMIN_AWAITING_ROLE_TELEGRAM_ID,
+    ADMIN_AWAITING_REMOVE_ROLE_TELEGRAM_ID
 }
 
 class UserSession {
@@ -22,6 +24,7 @@ class UserSession {
     private String scheduledTime;
     private User user;
     private Integer currentOrderId;
+    private String pendingRole;
 
     public UserSession(Long chatId) {
         this.chatId = chatId;
@@ -36,6 +39,9 @@ class UserSession {
 
     public Integer getCurrentOrderId() { return currentOrderId; }
     public void setCurrentOrderId(Integer orderId) { this.currentOrderId = orderId; }
+
+    public String getPendingRole() { return pendingRole; }
+    public void setPendingRole(String role) { this.pendingRole = role; }
 
     public void addToCart(int productId) {
         cart.put(productId, cart.getOrDefault(productId, 0) + 1);

@@ -4,11 +4,26 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 public class UIBuilder {
+
+    private static final DateTimeFormatter DB_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter DISPLAY_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+
+    static String formatDate(String dbDate) {
+        if (dbDate == null || dbDate.isEmpty()) return "";
+        try {
+            LocalDateTime dt = LocalDateTime.parse(dbDate, DB_FORMAT);
+            return dt.format(DISPLAY_FORMAT);
+        } catch (Exception e) {
+            return dbDate;
+        }
+    }
 
     private static SendMessage createMsg(Long chatId, String text) {
         SendMessage msg = new SendMessage();
@@ -66,7 +81,20 @@ public class UIBuilder {
             }
         }
         sb.append("━━━━━━━━━━━━━━\n");
-        sb.append("🧾 *ИТОГО: ").append(String.format("%.2f", total)).append(" ₽*");
+
+        double discount = DatabaseService.calculateDiscount(total);
+        if (discount > 0) {
+            double discountAmount = total * discount;
+            double finalTotal = total - discountAmount;
+            sb.append("🧾 Подытог: ").append(String.format("%.0f", total)).append(" ₽\n");
+            sb.append("🎉 Скидка ").append(String.format("%.0f", discount * 100)).append("%: -")
+                    .append(String.format("%.0f", discountAmount)).append(" ₽\n");
+            sb.append("💰 *ИТОГО: ").append(String.format("%.2f", finalTotal)).append(" ₽*");
+        } else {
+            sb.append("🧾 *ИТОГО: ").append(String.format("%.2f", total)).append(" ₽*");
+        }
+
+        sb.append("\n\n").append(DatabaseService.getDiscountInfo());
 
         SendMessage msg = createMsg(chatId, sb.toString());
 
@@ -89,19 +117,27 @@ public class UIBuilder {
         return msg;
     }
 
-    public static SendMessage buildConfirmMenu(Long chatId, UserSession session) {
-        String text = String.format("""
-                📋 *Подтверждение заказа*
-                
-                Способ: %s
-                Адрес: %s
-                Время: %s
-                """,
-                session.getDeliveryType(),
-                session.getAddress(),
-                session.getScheduledTime());
+    public static SendMessage buildConfirmMenu(Long chatId, UserSession session, double subtotal) {
+        StringBuilder sb = new StringBuilder("📋 *Подтверждение заказа*\n\n");
+        sb.append("📦 Способ: ").append(session.getDeliveryType()).append("\n");
+        if (session.getAddress() != null && !session.getAddress().isEmpty()) {
+            sb.append("📍 Адрес: ").append(session.getAddress()).append("\n");
+        }
+        sb.append("🕐 Время: ").append(session.getScheduledTime()).append("\n\n");
 
-        SendMessage msg = createMsg(chatId, text);
+        double discount = DatabaseService.calculateDiscount(subtotal);
+        if (discount > 0) {
+            double discountAmount = subtotal * discount;
+            double finalTotal = subtotal - discountAmount;
+            sb.append("🧾 Подытог: ").append(String.format("%.0f", subtotal)).append(" ₽\n");
+            sb.append("🎉 Скидка ").append(String.format("%.0f", discount * 100)).append("%: -")
+                    .append(String.format("%.0f", discountAmount)).append(" ₽\n");
+            sb.append("💰 *Итого к оплате: ").append(String.format("%.2f", finalTotal)).append(" ₽*");
+        } else {
+            sb.append("💰 *Итого к оплате: ").append(String.format("%.2f", subtotal)).append(" ₽*");
+        }
+
+        SendMessage msg = createMsg(chatId, sb.toString());
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         rows.add(List.of(button("✅ Подтвердить заказ", "confirm_yes")));
         rows.add(List.of(button("❌ Отменить", "cancel_order")));
@@ -125,7 +161,7 @@ public class UIBuilder {
                 orderId,
                 order.getDeliveryType(),
                 order.getAddress() != null ? order.getAddress() : "",
-                order.getScheduledAt(),
+                formatDate(order.getScheduledAt()),
                 order.getTotalAmount(),
                 order.getStatus());
 
@@ -161,7 +197,7 @@ public class UIBuilder {
         sb.append("📌 *Заказ №").append(order.getId()).append("*\n\n");
         sb.append("📋 Статус: *").append(order.getStatus()).append("*\n");
         sb.append("📦 Способ: ").append(order.getDeliveryType()).append("\n");
-        sb.append("🕐 Время: ").append(order.getScheduledAt()).append("\n\n");
+        sb.append("🕐 Время: ").append(formatDate(order.getScheduledAt())).append("\n\n");
 
         if (!items.isEmpty()) {
             sb.append("🛍 *Состав заказа:*\n");
@@ -234,7 +270,7 @@ public class UIBuilder {
         sb.append("📦 *Заказ №").append(order.getId()).append("*\n\n");
         sb.append("📋 Статус: *").append(order.getStatus()).append("*\n");
         sb.append("📦 Способ: ").append(order.getDeliveryType()).append("\n");
-        sb.append("🕐 Время: ").append(order.getScheduledAt()).append("\n\n");
+        sb.append("🕐 Время: ").append(formatDate(order.getScheduledAt())).append("\n\n");
 
         sb.append("🛍 *Состав заказа:*\n");
         for (OrderItemDetail item : items) {
@@ -308,6 +344,19 @@ public class UIBuilder {
         rows.add(List.of(button("📦 Текущие остатки", "admin_inventory")));
         rows.add(List.of(button("⚠️ Дефицит на складе", "admin_warehouse")));
         rows.add(List.of(button("📝 Ожидающие закупки", "admin_pending_supplies")));
+        rows.add(List.of(button("👥 Управление ролями", "admin_roles")));
+        msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
+        return msg;
+    }
+
+    public static SendMessage buildRolesMenu(Long chatId) {
+        SendMessage msg = createMsg(chatId, "👥 *Управление ролями*\n\nВыберите действие:");
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        rows.add(List.of(button("➕ Назначить флориста", "admin_assign_florist")));
+        rows.add(List.of(button("➕ Назначить админа", "admin_assign_admin")));
+        rows.add(List.of(button("➖ Снять роль флориста", "admin_remove_florist")));
+        rows.add(List.of(button("➖ Снять роль админа", "admin_remove_admin")));
+        rows.add(List.of(button("🔍 Посмотреть роли пользователя", "admin_view_roles")));
         msg.setReplyMarkup(new InlineKeyboardMarkup(rows));
         return msg;
     }
@@ -353,7 +402,7 @@ public class UIBuilder {
         for (SupplyOrder order : orders) {
             sb.append("📌 Закупка №").append(order.id)
                     .append(" | ").append(order.status)
-                    .append(" | ").append(order.createdAt).append("\n");
+                    .append(" | ").append(formatDate(order.createdAt)).append("\n");
 
             rows.add(List.of(button("✅ Подтвердить поступление №" + order.id,
                     "admin_confirm_supply_" + order.id)));

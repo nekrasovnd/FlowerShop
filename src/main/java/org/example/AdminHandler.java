@@ -62,4 +62,121 @@ public class AdminHandler {
             sender.sendText(chatId, "❌ Ошибка при подтверждении закупки.");
         }
     }
+
+    // ==================== ROLE MANAGEMENT ====================
+
+    public void handleRolesMenu(Long chatId) {
+        sender.send(UIBuilder.buildRolesMenu(chatId));
+    }
+
+    public void handleAssignRoleStart(Long chatId, UserSession session, String roleCode) {
+        session.setPendingRole(roleCode);
+        session.setState(UserState.ADMIN_AWAITING_ROLE_TELEGRAM_ID);
+        String roleName = roleCode.equals("florist") ? "Флорист" : "Администратор";
+        sender.sendText(chatId, "👤 Введите Telegram ID пользователя для назначения роли *" + roleName + "*:\n\n"
+                + "_(Пользователь должен предварительно написать боту /start)_");
+    }
+
+    public void handleAssignRoleId(Long chatId, UserSession session, String text) {
+        long targetId;
+        try {
+            targetId = Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            sender.sendText(chatId, "❌ Некорректный Telegram ID. Введите числовой ID:");
+            return;
+        }
+
+        String roleCode = session.getPendingRole();
+        String roleName = roleCode.equals("florist") ? "Флорист" : "Администратор";
+
+        User targetUser = db.getUserByTelegramId(targetId);
+        if (targetUser == null) {
+            sender.sendText(chatId, "❌ Пользователь с ID " + targetId
+                    + " не найден. Он должен сначала написать боту /start.");
+            session.setState(UserState.DEFAULT);
+            session.setPendingRole(null);
+            return;
+        }
+
+        if (db.assignRole(targetId, roleCode)) {
+            sender.sendText(chatId, "✅ Роль *" + roleName + "* назначена пользователю "
+                    + targetUser.getUsername() + " (ID: " + targetId + ").");
+        } else {
+            sender.sendText(chatId, "⚠️ Роль уже назначена или произошла ошибка.");
+        }
+
+        session.setState(UserState.DEFAULT);
+        session.setPendingRole(null);
+    }
+
+    public void handleRemoveRoleStart(Long chatId, UserSession session, String roleCode) {
+        session.setPendingRole(roleCode);
+        session.setState(UserState.ADMIN_AWAITING_REMOVE_ROLE_TELEGRAM_ID);
+        String roleName = roleCode.equals("florist") ? "Флорист" : "Администратор";
+        sender.sendText(chatId, "👤 Введите Telegram ID пользователя для снятия роли *" + roleName + "*:");
+    }
+
+    public void handleRemoveRoleId(Long chatId, UserSession session, String text) {
+        long targetId;
+        try {
+            targetId = Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            sender.sendText(chatId, "❌ Некорректный Telegram ID. Введите числовой ID:");
+            return;
+        }
+
+        String roleCode = session.getPendingRole();
+        String roleName = roleCode.equals("florist") ? "Флорист" : "Администратор";
+
+        if (db.removeRole(targetId, roleCode)) {
+            sender.sendText(chatId, "✅ Роль *" + roleName + "* снята с пользователя (ID: " + targetId + ").");
+        } else {
+            sender.sendText(chatId, "⚠️ У пользователя нет этой роли или произошла ошибка.");
+        }
+
+        session.setState(UserState.DEFAULT);
+        session.setPendingRole(null);
+    }
+
+    public void handleViewUserRoles(Long chatId, UserSession session) {
+        session.setState(UserState.ADMIN_AWAITING_ROLE_TELEGRAM_ID);
+        session.setPendingRole("_view_");
+        sender.sendText(chatId, "👤 Введите Telegram ID пользователя для просмотра ролей:");
+    }
+
+    public void handleViewUserRolesId(Long chatId, UserSession session, String text) {
+        long targetId;
+        try {
+            targetId = Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            sender.sendText(chatId, "❌ Некорректный Telegram ID. Введите числовой ID:");
+            return;
+        }
+
+        User targetUser = db.getUserByTelegramId(targetId);
+        if (targetUser == null) {
+            sender.sendText(chatId, "❌ Пользователь с ID " + targetId + " не найден.");
+        } else {
+            List<String> roles = db.getUserRoles(targetId);
+            StringBuilder sb = new StringBuilder("👤 *Пользователь:* " + targetUser.getUsername()
+                    + " (ID: " + targetId + ")\n\n*Роли:*\n");
+            if (roles.isEmpty()) {
+                sb.append("Нет назначенных ролей.");
+            } else {
+                for (String r : roles) {
+                    String display = switch (r) {
+                        case "customer" -> "Клиент";
+                        case "florist" -> "Флорист";
+                        case "admin" -> "Администратор";
+                        default -> r;
+                    };
+                    sb.append("• ").append(display).append("\n");
+                }
+            }
+            sender.sendText(chatId, sb.toString());
+        }
+
+        session.setState(UserState.DEFAULT);
+        session.setPendingRole(null);
+    }
 }

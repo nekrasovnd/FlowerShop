@@ -15,7 +15,7 @@ public class DatabaseService {
     // ==================== USERS ====================
 
     public User getOrCreateUser(Long telegramId, String fullName) {
-        String checkSql = "SELECT id, full_name FROM users WHERE vk_user_id = ?";
+        String checkSql = "SELECT id, full_name FROM users WHERE telegram_id = ?";
         try (Connection conn = getConnection();
              PreparedStatement pstmt = conn.prepareStatement(checkSql)) {
             pstmt.setLong(1, telegramId);
@@ -30,7 +30,7 @@ public class DatabaseService {
         }
 
         String insertSql = """
-            INSERT INTO users (vk_user_id, full_name, is_active, created_at)
+            INSERT INTO users (telegram_id, full_name, is_active, created_at)
             VALUES (?, ?, 1, CURRENT_TIMESTAMP)
             """;
         try (Connection conn = getConnection();
@@ -55,7 +55,7 @@ public class DatabaseService {
             SELECT 1 FROM users u
             JOIN user_roles ur ON u.id = ur.user_id
             JOIN roles r ON ur.role_id = r.id
-            WHERE u.vk_user_id = ? AND r.code = ?
+            WHERE u.telegram_id = ? AND r.code = ?
             """;
         try (Connection conn = getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
@@ -319,13 +319,13 @@ public class DatabaseService {
     }
 
     public Long getUserTelegramId(int userId) {
-        String sql = "SELECT vk_user_id FROM users WHERE id = ?";
+        String sql = "SELECT telegram_id FROM users WHERE id = ?";
         try (Connection conn = getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
             pstmt.setInt(1, userId);
             ResultSet rs = pstmt.executeQuery();
             if (rs.next()) {
-                return rs.getLong("vk_user_id");
+                return rs.getLong("telegram_id");
             }
         } catch (SQLException e) { e.printStackTrace(); }
         return null;
@@ -570,5 +570,96 @@ public class DatabaseService {
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             stmt.executeUpdate(sql);
         } catch (SQLException e) { e.printStackTrace(); }
+    }
+
+    // ==================== ROLE MANAGEMENT ====================
+
+    public boolean assignRole(Long telegramId, String roleCode) {
+        String sql = """
+            INSERT OR IGNORE INTO user_roles (user_id, role_id)
+            SELECT u.id, r.id FROM users u, roles r
+            WHERE u.telegram_id = ? AND r.code = ?
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setLong(1, telegramId);
+            pstmt.setString(2, roleCode);
+            return pstmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public boolean removeRole(Long telegramId, String roleCode) {
+        String sql = """
+            DELETE FROM user_roles WHERE user_id = (
+                SELECT id FROM users WHERE telegram_id = ?
+            ) AND role_id = (
+                SELECT id FROM roles WHERE code = ?
+            )
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setLong(1, telegramId);
+            pstmt.setString(2, roleCode);
+            return pstmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public List<String> getUserRoles(Long telegramId) {
+        List<String> roles = new ArrayList<>();
+        String sql = """
+            SELECT r.code FROM roles r
+            JOIN user_roles ur ON r.id = ur.role_id
+            JOIN users u ON u.id = ur.user_id
+            WHERE u.telegram_id = ?
+            """;
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setLong(1, telegramId);
+            ResultSet rs = pstmt.executeQuery();
+            while (rs.next()) {
+                roles.add(rs.getString("code"));
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return roles;
+    }
+
+    public User getUserByTelegramId(Long telegramId) {
+        String sql = "SELECT id, telegram_id, full_name FROM users WHERE telegram_id = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setLong(1, telegramId);
+            ResultSet rs = pstmt.executeQuery();
+            if (rs.next()) {
+                return new User(rs.getInt("id"), rs.getLong("telegram_id"), rs.getString("full_name"));
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return null;
+    }
+
+    // ==================== DISCOUNTS ====================
+
+    public static double calculateDiscount(double subtotal) {
+        if (subtotal >= 50000) return 0.15;
+        if (subtotal >= 30000) return 0.10;
+        if (subtotal >= 15000) return 0.07;
+        if (subtotal >= 10000) return 0.05;
+        if (subtotal >= 5000) return 0.03;
+        return 0.0;
+    }
+
+    public static String getDiscountInfo() {
+        return """
+            💰 *Система скидок:*
+            от 5 000 ₽ — скидка 3%
+            от 10 000 ₽ — скидка 5%
+            от 15 000 ₽ — скидка 7%
+            от 30 000 ₽ — скидка 10%
+            от 50 000 ₽ — скидка 15%""";
     }
 }
