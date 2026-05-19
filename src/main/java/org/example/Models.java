@@ -12,7 +12,12 @@ enum UserState {
     CONFIRMING_ORDER,
     FLORIST_AWAITING_PHOTO,
     ADMIN_AWAITING_ROLE_TELEGRAM_ID,
-    ADMIN_AWAITING_REMOVE_ROLE_TELEGRAM_ID
+    ADMIN_AWAITING_REMOVE_ROLE_TELEGRAM_ID,
+    AWAITING_REVIEW_TEXT,
+    AWAITING_REVIEW_RATING,
+    ADMIN_ADD_PRODUCT_NAME,
+    ADMIN_ADD_PRODUCT_DESC,
+    ADMIN_ADD_PRODUCT_PRICE
 }
 
 class UserSession {
@@ -25,6 +30,10 @@ class UserSession {
     private User user;
     private Integer currentOrderId;
     private String pendingRole;
+    private int pendingReviewOrderId;
+    private String pendingReviewText;
+    private String pendingProductName;
+    private String pendingProductDesc;
 
     public UserSession(Long chatId) {
         this.chatId = chatId;
@@ -42,6 +51,18 @@ class UserSession {
 
     public String getPendingRole() { return pendingRole; }
     public void setPendingRole(String role) { this.pendingRole = role; }
+
+    public int getPendingReviewOrderId() { return pendingReviewOrderId; }
+    public void setPendingReviewOrderId(int id) { this.pendingReviewOrderId = id; }
+
+    public String getPendingReviewText() { return pendingReviewText; }
+    public void setPendingReviewText(String text) { this.pendingReviewText = text; }
+
+    public String getPendingProductName() { return pendingProductName; }
+    public void setPendingProductName(String name) { this.pendingProductName = name; }
+
+    public String getPendingProductDesc() { return pendingProductDesc; }
+    public void setPendingProductDesc(String desc) { this.pendingProductDesc = desc; }
 
     public void addToCart(int productId) {
         cart.put(productId, cart.getOrDefault(productId, 0) + 1);
@@ -146,5 +167,52 @@ class OrderItemDetail {
         this.productName = productName;
         this.quantity = quantity;
         this.price = price;
+    }
+}
+
+class ReviewInfo {
+    public final int id;
+    public final int orderId;
+    public final String text;
+    public final int rating;
+    public final String createdAt;
+
+    public ReviewInfo(int id, int orderId, String text, int rating, String createdAt) {
+        this.id = id;
+        this.orderId = orderId;
+        this.text = text;
+        this.rating = rating;
+        this.createdAt = createdAt;
+    }
+}
+
+class UserInfo {
+    public final int id;
+    public final long telegramId;
+    public final String fullName;
+    public final String roles;
+
+    public UserInfo(int id, long telegramId, String fullName, String roles) {
+        this.id = id;
+        this.telegramId = telegramId;
+        this.fullName = fullName;
+        this.roles = roles;
+    }
+}
+
+class OrderStats {
+    public final int totalOrders;
+    public final int completedOrders;
+    public final int cancelledOrders;
+    public final int activeOrders;
+    public final double totalRevenue;
+
+    public OrderStats(int totalOrders, int completedOrders, int cancelledOrders,
+                      int activeOrders, double totalRevenue) {
+        this.totalOrders = totalOrders;
+        this.completedOrders = completedOrders;
+        this.cancelledOrders = cancelledOrders;
+        this.activeOrders = activeOrders;
+        this.totalRevenue = totalRevenue;
     }
 }

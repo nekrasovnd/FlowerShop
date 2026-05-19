@@ -63,6 +63,119 @@ public class AdminHandler {
         }
     }
 
+    // ==================== ORDER MANAGEMENT ====================
+
+    public void handleOrdersList(Long chatId) {
+        List<Order> orders = db.getAllActiveOrders();
+        sender.send(UIBuilder.buildAdminOrdersList(chatId, orders));
+    }
+
+    public void handleViewOrder(Long chatId, int orderId) {
+        Order order = db.getOrderById(orderId);
+        if (order == null) {
+            sender.sendText(chatId, "❌ Заказ не найден.");
+            return;
+        }
+        List<OrderItemDetail> items = db.getOrderItems(orderId);
+        sender.send(UIBuilder.buildAdminOrderDetail(chatId, order, items));
+    }
+
+    public void handleCompleteOrder(Long chatId, int orderId) {
+        db.updateOrderStatus(orderId, OrderStatus.COMPLETED.getDisplayName());
+        sender.sendText(chatId, "✅ Заказ №" + orderId + " выдан клиенту.\nСтатус: *"
+                + OrderStatus.COMPLETED.getDisplayName() + "*");
+
+        Order order = db.getOrderById(orderId);
+        if (order != null) {
+            Long clientTelegramId = db.getUserTelegramId(order.getUserId());
+            if (clientTelegramId != null) {
+                sender.sendText(clientTelegramId, "🎉 Заказ №" + orderId + " выдан! Спасибо за покупку!");
+            }
+        }
+    }
+
+    public void handleCancelOrder(Long chatId, int orderId) {
+        db.updateOrderStatus(orderId, OrderStatus.CANCELLED.getDisplayName());
+        sender.sendText(chatId, "❌ Заказ №" + orderId + " отменён администратором.");
+
+        Order order = db.getOrderById(orderId);
+        if (order != null) {
+            Long clientTelegramId = db.getUserTelegramId(order.getUserId());
+            if (clientTelegramId != null) {
+                sender.sendText(clientTelegramId,
+                        "⚠️ Заказ №" + orderId + " отменён администратором. Обратитесь в поддержку.");
+            }
+        }
+    }
+
+    // ==================== CATALOG MANAGEMENT ====================
+
+    public void handleCatalogMenu(Long chatId) {
+        List<Product> products = db.getActiveProducts();
+        sender.send(UIBuilder.buildAdminCatalogMenu(chatId, products));
+    }
+
+    public void handleAddProductStart(Long chatId, UserSession session) {
+        session.setState(UserState.ADMIN_ADD_PRODUCT_NAME);
+        sender.sendText(chatId, "📝 Введите название нового товара:");
+    }
+
+    public void handleAddProductName(Long chatId, UserSession session, String text) {
+        session.setPendingProductName(text);
+        session.setState(UserState.ADMIN_ADD_PRODUCT_DESC);
+        sender.sendText(chatId, "📝 Введите описание/состав товара:");
+    }
+
+    public void handleAddProductDesc(Long chatId, UserSession session, String text) {
+        session.setPendingProductDesc(text);
+        session.setState(UserState.ADMIN_ADD_PRODUCT_PRICE);
+        sender.sendText(chatId, "💰 Введите цену товара (число):");
+    }
+
+    public void handleAddProductPrice(Long chatId, UserSession session, String text) {
+        double price;
+        try {
+            price = Double.parseDouble(text.trim().replace(",", "."));
+        } catch (NumberFormatException e) {
+            sender.sendText(chatId, "❌ Некорректная цена. Введите число:");
+            return;
+        }
+
+        int productId = db.addProduct(session.getPendingProductName(),
+                session.getPendingProductDesc(), price);
+
+        if (productId > 0) {
+            sender.sendText(chatId, "✅ Товар «" + session.getPendingProductName()
+                    + "» добавлен (ID: " + productId + ", цена: " + String.format("%.0f", price) + " ₽).");
+        } else {
+            sender.sendText(chatId, "❌ Ошибка при добавлении товара.");
+        }
+
+        session.setState(UserState.DEFAULT);
+        session.setPendingProductName(null);
+        session.setPendingProductDesc(null);
+    }
+
+    public void handleDeleteProduct(Long chatId, int productId) {
+        Product p = db.getProductById(productId);
+        if (p == null) {
+            sender.sendText(chatId, "❌ Товар не найден.");
+            return;
+        }
+        if (db.deleteProduct(productId)) {
+            sender.sendText(chatId, "🗑 Товар «" + p.name + "» удалён из каталога.");
+        } else {
+            sender.sendText(chatId, "❌ Ошибка при удалении товара.");
+        }
+    }
+
+    // ==================== STATISTICS ====================
+
+    public void handleStats(Long chatId) {
+        OrderStats stats = db.getOrderStats();
+        sender.send(UIBuilder.buildStatsMessage(chatId, stats));
+    }
+
     // ==================== ROLE MANAGEMENT ====================
 
     public void handleRolesMenu(Long chatId) {

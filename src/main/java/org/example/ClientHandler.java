@@ -169,6 +169,42 @@ public class ClientHandler {
                 + OrderStatus.CANCELLED.getDisplayName() + "*");
     }
 
+    public void handleCancelCheckout(Long chatId, UserSession session) {
+        session.setState(UserState.DEFAULT);
+        sender.sendText(chatId, "❌ Оформление заказа отменено.");
+    }
+
+    // ==================== REVIEWS ====================
+
+    public void handleStartReview(Long chatId, UserSession session, int orderId) {
+        if (db.hasReview(orderId)) {
+            sender.sendText(chatId, "📝 Вы уже оставили отзыв для этого заказа.");
+            return;
+        }
+        session.setPendingReviewOrderId(orderId);
+        session.setState(UserState.AWAITING_REVIEW_TEXT);
+        sender.sendText(chatId, "📝 Напишите ваш отзыв для заказа №" + orderId + ":");
+    }
+
+    public void handleReviewText(Long chatId, UserSession session, String text) {
+        session.setPendingReviewText(text);
+        session.setState(UserState.AWAITING_REVIEW_RATING);
+        sender.send(UIBuilder.buildReviewRatingMenu(chatId, session.getPendingReviewOrderId()));
+    }
+
+    public void handleReviewRating(Long chatId, UserSession session, int rating) {
+        int userId = (session.getUser() != null) ? session.getUser().getId() : 1;
+        boolean ok = db.createReview(session.getPendingReviewOrderId(), userId,
+                session.getPendingReviewText(), rating);
+        if (ok) {
+            sender.sendText(chatId, "✅ Спасибо за отзыв! Оценка: " + "⭐".repeat(rating));
+        } else {
+            sender.sendText(chatId, "❌ Ошибка при сохранении отзыва.");
+        }
+        session.setState(UserState.DEFAULT);
+        session.setPendingReviewText(null);
+    }
+
     private double calculateTotal(UserSession session) {
         double total = 0.0;
         for (var entry : session.getCart().entrySet()) {

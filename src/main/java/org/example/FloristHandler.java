@@ -20,6 +20,11 @@ public class FloristHandler {
         sender.send(UIBuilder.buildFloristMenu(chatId));
     }
 
+    public void handleInventory(Long chatId) {
+        List<InventoryItem> items = db.getAllInventory();
+        sender.send(UIBuilder.buildAllInventory(chatId, items));
+    }
+
     public void handleNewOrders(Long chatId) {
         List<Order> orders = db.getOrdersByStatus(OrderStatus.CREATED.getDisplayName());
         sender.send(UIBuilder.buildFloristNewOrders(chatId, orders));
